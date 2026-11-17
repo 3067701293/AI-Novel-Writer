@@ -107,7 +107,7 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
   let finishReason: LLMFinishReason | null = null
   let failureCode: string | null = null
   await LLMFactory.getProvider(model).generateStream(model, task.messages.map(message => ({ ...message })), {
-    ...plan.options, conversationId, signal: options.signal, visibleOnly: true,
+    ...plan.options, conversationId, purpose: task.purpose, signal: options.signal, visibleOnly: true,
     onChunk: text => options.onVisible({ kind: 'delta', text }),
     onReasoning: options.onReasoning,
     onDiagnostics: options.onDiagnostics,

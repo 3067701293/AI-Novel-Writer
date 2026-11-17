@@ -114,6 +114,8 @@ Appearance offers light and dark. The interface is available in Chinese and Engl
 
 ![Single-chapter view in the dark theme](docs/assets/readme/v130-en-chapter-dark.webp)
 
+The source development build's [AI relay](tools/ai-relay/README.md) also supports automatic generation through Codex app-server using the locally signed-in ChatGPT account, plus CLI and desktop MCP handoffs. Tasks use exclusive leases, JSON validation, deadlines, and interrupted-request recovery. A workflow is complete only after ShuTong reports that its save steps have finished.
+
 ## Supported models and services
 
 Pagekin does not provide models or host quotas. In settings, enter your own service address, model name, and API key. Two request protocols are supported:

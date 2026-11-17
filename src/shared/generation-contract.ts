@@ -2,6 +2,8 @@ import { hashAuthorText, isContentHash, sameProjectEpoch, type FrozenInputFinger
 
 /** Safe transport metadata; all relative times use the request's monotonic clock. */
 export interface GenerationTransportDiagnostics {
+  /** Local relay extension, strictly display-only; heartbeat is distinct from model activity. */
+  relay?: import('./relay-progress').RelayProgressSnapshot
   startedAt: number
   elapsedMs: number
   firstResponseMs: number | null

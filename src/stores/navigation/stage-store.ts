@@ -24,6 +24,7 @@ export interface StageWork {
 }
 
 interface StageState {
+  runConsole: { projectKey: string; runId?: string } | null
   sheet: StageSheet | null
   /** 沉浸写作：只留正文与章节动作条。 */
   focus: boolean
@@ -43,6 +44,7 @@ interface StageState {
 
 /** 外壳的界面状态。书房与作品的切换在 layout-store 的 sidebarView。 */
 export const useStageStore = create<StageState>()(() => ({
+  runConsole: null,
   sheet: null,
   focus: false,
   palette: null,

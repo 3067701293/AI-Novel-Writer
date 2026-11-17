@@ -1,4 +1,5 @@
 import { safeTransportError, type GenerationTransportDiagnostics } from '../../src/shared/generation-contract'
+import type { RelayProgressSnapshot } from '../../src/shared/relay-progress'
 
 /**
  * 一次流式请求的传输诊断：各 provider 共用同一份形状与上报节奏。
@@ -69,6 +70,14 @@ export class StreamTransportDiagnostics {
     this.value[kind]++
     this.value.lastOutputMs = this.elapsed()
     this.notify(firstOutput)
+  }
+
+  relay(progress: RelayProgressSnapshot): void {
+    const previous = this.value.relay
+    if (previous && (previous.taskId !== progress.taskId || progress.sequence < previous.sequence
+      || progress.sequence === previous.sequence && progress.at < previous.at)) return
+    this.value.relay = progress
+    this.notify(true)
   }
 
   /** 记下稳定码，随后由 interrupted 一并上报。 */

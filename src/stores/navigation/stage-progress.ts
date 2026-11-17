@@ -231,6 +231,8 @@ export function runProgress(run: Pick<WorkflowRun, 'steps' | 'currentStepIndex'>
   if (run.steps.length === 0) return 0
   const completed = run.steps.filter(step => step.status === 'completed' || step.status === 'skipped').length
   const current = run.steps[run.currentStepIndex]
-  const partial = current && current.status === 'running' ? (current.progress ?? 0) / 100 : 0
+  const work = current?.workProgress
+  const partial = current && current.status === 'running'
+    ? work ? work.completed / Math.max(1, work.to - work.from + 1) : current.generationActivity ? 0 : (current.progress ?? 0) / 100 : 0
   return Math.min(1, (completed + partial) / run.steps.length)
 }

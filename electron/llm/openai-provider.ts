@@ -6,6 +6,8 @@ import { resolveModelProfileReasoningMapping } from '../../src/shared/provider-p
 import { version as appVersion } from '../../package.json'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
+import { localRelayOrigin, relayWorkflowHeaders } from '../services/relay-workflow'
+import { parseRelayProgress } from '../../src/shared/relay-progress'
 
 const OPENCODE_GO_USER_AGENT = `ai-novel-writer/${appVersion}`
 
@@ -104,10 +106,11 @@ export class OpenAIProvider implements ILLMProvider {
     return body
   }
 
-  private buildRequestHeaders(model: ModelProfile, conversationId?: string): Record<string, string> {
+  private buildRequestHeaders(model: ModelProfile, conversationId?: string, purpose?: string): Record<string, string> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${model.apiKey}`,
+      ...relayWorkflowHeaders(model.baseUrl, conversationId, purpose),
     }
     if (isOpencodeGoBaseUrl(model.baseUrl)) {
       headers['x-opencode-session'] = conversationId || crypto.randomUUID()
@@ -123,7 +126,7 @@ export class OpenAIProvider implements ILLMProvider {
 
       const res = await fetch(url, {
         method: 'POST',
-        headers: this.buildRequestHeaders(model, opts.conversationId),
+        headers: this.buildRequestHeaders(model, opts.conversationId, opts.purpose),
         body: JSON.stringify(body),
         signal: opts.signal,
       })
@@ -190,7 +193,7 @@ export class OpenAIProvider implements ILLMProvider {
 
       const res = await transport.response(fetch(url, {
         method: 'POST',
-        headers: this.buildRequestHeaders(model, opts.conversationId),
+        headers: this.buildRequestHeaders(model, opts.conversationId, opts.purpose),
         body: JSON.stringify(body),
         signal: opts.signal,
       }))
@@ -239,6 +242,10 @@ export class OpenAIProvider implements ILLMProvider {
           return
         }
         const payload = parsed as Record<string, unknown>
+        if (localRelayOrigin(model.baseUrl) && payload.shutong_progress) {
+          const progress = parseRelayProgress(payload.shutong_progress)
+          if (progress && progress.workflowId === (opts.conversationId ?? null)) transport.relay(progress)
+        }
         if (Object.hasOwn(payload, 'error')) {
           fatalError = 'LLM_STREAM_PROVIDER_ERROR'
           return

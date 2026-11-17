@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
 
 // 与 f05-u05、f05-u12 旅程相同的做法：主进程 fetch 改道到本机假 OpenAI 兼容服务，零真实模型调用。
 export const FAKE_MODEL = Object.freeze({ id: 'redesign-drive-fixture', name: '驱动夹具模型', provider: 'openai', protocol: 'openai',
@@ -136,6 +137,8 @@ export async function startFakeModel(diagnostics) {
   let keylessEmbeddings = false
   let importInference = false
   let contextLengthRejection = null
+  let relayProgressPlan = null
+  const replyRelayProgress = (plan = {}) => { relayProgressPlan = plan }
   /** 每次被接受的嵌入请求带的 Authorization 头（没有时为 null），场景据此确认本机检索模型真的没带 Key。 */
   const embeddingAuthorizations = []
   const streamLog = []
@@ -186,6 +189,11 @@ export async function startFakeModel(diagnostics) {
     diagnostics.push(`[fake-model] ${kind} <- ${detail}`)
   }
   const server = createServer(async (request, response) => {
+    if (relayProgressPlan && /^\/api\/workflows\/[\w:.-]+\/finish$/u.test(request.url)) {
+      await Array.fromAsync(request)
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"status":"completed"}')
+      return
+    }
     if (request.method === 'GET' && request.url === '/v1/models' && request.headers.authorization === `Bearer ${FAKE_MODEL.apiKey}`) {
       record('models', 'GET /v1/models')
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: FIXTURE_ENDPOINT_MODELS.map(id => ({ id })) }))
@@ -205,8 +213,8 @@ export async function startFakeModel(diagnostics) {
         .end(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [0.1, 0.2, 0.3] })) }))
       return
     }
-    if (request.url !== '/v1/chat/completions') { response.writeHead(404).end(); return }
-    await pass()
+    if (!['/v1/chat/completions', '/codex/v1/chat/completions'].includes(request.url)) { response.writeHead(404).end(); return }
+    if (!relayProgressPlan) await pass()
     if (contextLengthRejection) {
       record('context-length', `${Buffer.byteLength(JSON.stringify(body.messages ?? []))} 字节`)
       response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify(contextLengthRejection))
@@ -219,6 +227,18 @@ export async function startFakeModel(diagnostics) {
     chats.push({ kind, model: body.model, messages: body.messages })
     record(kind, prompt.slice(0, 120).replace(/\s+/g, ' '))
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (relayProgressPlan) {
+      const at = Date.now(), modelAt = at - (relayProgressPlan.quietMs ?? 0), preview = content.slice(0, relayProgressPlan.previewChars ?? 80)
+      const progress = { version: 1, taskId: randomUUID(), workflowId: request.headers['x-shutong-workflow-id'] ?? null,
+        purpose: request.headers['x-shutong-purpose'] ?? '', attempt: 1, sequence: 2, at, startedAt: modelAt,
+        phase: 'output', lastModelEventAt: modelAt, lastOutputAt: modelAt, outputChars: preview.length, preview, previewTruncated: false,
+        events: [{ sequence: 1, at: modelAt, attempt: 1, phase: 'accepted' }, { sequence: 2, at: modelAt, attempt: 1, phase: 'output' }] }
+      response.write(`data: ${JSON.stringify({ shutong_progress: progress })}\n\n`)
+      await pass()
+      if (response.destroyed) return
+      response.write(`data: ${JSON.stringify({ shutong_progress: { ...progress, sequence: 3, at: Date.now(), phase: 'returned',
+        events: [...progress.events, { sequence: 3, at: Date.now(), attempt: 1, phase: 'returned' }] } })}\n\n`)
+    }
     if (kind === 'character-state' && droppedCharacterStates > 0) {
       droppedCharacterStates--
       response.flushHeaders()
@@ -241,6 +261,6 @@ export async function startFakeModel(diagnostics) {
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   server.unref()
-  return { port: server.address().port, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyCharacterState, acceptKeylessEmbeddings, replyImport, rejectContextLength, embeddingAuthorizations,
+  return { port: server.address().port, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyCharacterState, acceptKeylessEmbeddings, replyImport, rejectContextLength, replyRelayProgress, embeddingAuthorizations,
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }

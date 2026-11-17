@@ -300,6 +300,7 @@ export interface ExecuteGenerationRequest {
   task: GenerationTask
 }
 export interface GenerationOwnerChannels {
+  'generation:relay-workflow-finished': { args: [{ handle: MainGenerationRunHandle; status: 'completed' | 'failed' | 'cancelled' }]; return: { delivered: boolean } }
   'generation:prepare-draft-context': { args: [PrepareDraftContextRequest]; return: PreparedDraftContext }
   'generation:commit-draft': { args: [GenerationDraftCommitRequest]; return: GenerationDraftCommitReceipt }
   'generation:read-context': { args: [{ handle: MainGenerationRunHandle }]; return: GenerationRecoveryContext }

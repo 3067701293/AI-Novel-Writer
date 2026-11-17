@@ -116,6 +116,8 @@
 
 ![深色主题下的正文单章视图](docs/assets/readme/v130-zh-chapter-dark.webp)
 
+源码开发版的 [AI 转发站](tools/ai-relay/README.md)还支持通过 Codex app-server 使用本机已登录的 ChatGPT 账号自动生成，或通过 CLI、桌面 MCP 交回结果。它提供任务独占领取、JSON 校验、超时与中断恢复；“完成本次工作流”以书童保存后报告的状态为准。
+
 ## 支持的模型与服务
 
 书童不提供模型，也不代管额度。你在设置里填上自己的服务地址、模型名和 API Key。软件支持两种调用协议：

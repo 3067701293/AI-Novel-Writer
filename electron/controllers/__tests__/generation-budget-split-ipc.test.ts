@@ -54,7 +54,8 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  const base = path.join(os.tmpdir(), 'an-budget-ipc-')
+  // macOS exposes /var as a symlink; source assets must use their canonical root.
+  const base = path.join(fs.realpathSync(os.tmpdir()), 'an-budget-ipc-')
   root = fs.mkdtempSync(base)
   mocks.globalRoot = path.join(root, 'global'); fs.mkdirSync(mocks.globalRoot)
   const project = projectAccess.createProject(root, '合成小说')

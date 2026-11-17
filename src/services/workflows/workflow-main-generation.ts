@@ -54,13 +54,14 @@ export async function createWorkflowMainGenerationRuntime(request: WorkflowMainG
   let cancelFailure: unknown
   let importOrdinal = 0
   let operation = request.selection.operation
+  let currentPurpose: string | undefined
   let importStage = false
   let unsubscribeReasoning: (() => void) | undefined
   const clearReasoning = () => useWorkflowReasoningStore.getState().clear(context.runId)
   const displayed = new Map<string, string>()
   const onSnapshot = (snapshot: MainGenerationSnapshot) => {
     if (closed) return
-    if (snapshot.diagnostics) callbacks.setGenerationActivity?.({ operation, diagnostics: snapshot.diagnostics })
+    if (snapshot.diagnostics) callbacks.setGenerationActivity?.({ operation, purpose: currentPurpose, diagnostics: snapshot.diagnostics })
     if (callbacks.replaceText) callbacks.replaceText(snapshot.text)
     else {
       const previous = displayed.get(snapshot.artifactId) ?? ''
@@ -180,7 +181,8 @@ export async function createWorkflowMainGenerationRuntime(request: WorkflowMainG
       const abort = () => { void cancel() }
       options?.signal?.addEventListener('abort', abort, { once: true })
       busy = true
-      callbacks.setGenerationActivity?.({ operation })
+      currentPurpose = task.purpose
+      callbacks.setGenerationActivity?.({ operation, purpose: task.purpose })
       try {
         if (importStage) {
           const receipt = await ipc.invokeWithProjectSession(projectSession, 'import-generation:execute', { handle: view.handle, ordinal: importOrdinal, task,
@@ -196,7 +198,7 @@ export async function createWorkflowMainGenerationRuntime(request: WorkflowMainG
         }
         // Keep this nonce for the entire request; transport failures never mint a retry.
         const outcome = await inner!.execute(({ session: owned }) => owned.complete(task, { invocationNonce }))
-        if (outcome.receipt.diagnostics) callbacks.setGenerationActivity?.({ operation, diagnostics: outcome.receipt.diagnostics })
+        if (outcome.receipt.diagnostics) callbacks.setGenerationActivity?.({ operation, purpose: currentPurpose, diagnostics: outcome.receipt.diagnostics })
         return outcome
       } catch (error) {
         if ((error instanceof GenerationAttemptError || error instanceof TerminalProviderFailureError) && error.receipt.diagnostics) {

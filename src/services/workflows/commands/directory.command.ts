@@ -337,6 +337,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         callbacks.setProgress(Math.round(
           ((batchStart - startChapter) / chapterNumbers.length) * 90,
         ))
+        callbacks.setWorkProgress?.({ from: startChapter, to: endChapter, completed: validatedPrefix.length, current: batchStart, currentTo: batchEnd, phase: 'generating' })
         const previous = [...existingBlueprints, ...validatedPrefix]
         const chapterList = previous.slice(-100)
           .map(chapter => promptLanguageText(
@@ -372,9 +373,10 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           ],
         }
       },
-      buildCompactSingleTask: ({ item, validatedPrefix, diagnostic }) => (
-        compactTaskFor(item, validatedPrefix, diagnostic)
-      ),
+      buildCompactSingleTask: ({ item, validatedPrefix, diagnostic }) => {
+        callbacks.setWorkProgress?.({ from: startChapter, to: endChapter, completed: validatedPrefix.length, current: item, phase: 'generating' })
+        return compactTaskFor(item, validatedPrefix, diagnostic)
+      },
       inputKey: chapterNumber => chapterNumber,
       outputKey: blueprint => blueprint.chapterNumber,
       decode: content => parseTextBlueprintsStrict(
@@ -470,6 +472,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
 
       this.assertNotCancelled(context)
       const generatedBlueprints = [...batchResult.items]
+      callbacks.setWorkProgress?.({ from: startChapter, to: endChapter, completed: generatedBlueprints.length, phase: 'saving' })
       const commitReceipt = await commitDirectoryBlueprintRange(
         generatedBlueprints,
         expectedProjectPath,
@@ -486,6 +489,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       )
       const newBlueprints = [...commitReceipt.snapshot]
       context.data.blueprintCommitReceipt = commitReceipt
+      callbacks.setWorkProgress?.({ from: startChapter, to: endChapter, completed: generatedBlueprints.length, phase: 'complete' })
 
       if (context.cancelled) {
         throw new DirectoryPostCommitCancellationError(commitReceipt)
