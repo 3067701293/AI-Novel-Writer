@@ -343,6 +343,63 @@ export const ARCH_SCENARIOS = {
     await archive.locator('.run-console-preview').filter({ hasText: /第3章/u }).waitFor()
     return { chapterCount: 3, previewNotCommitted: true, quietWithLiveConnection: true, restartedHistory: true }
   }, after: async ({ fake }) => { fake.gate.release() } },
+  /** 丢失一次角色刷新通知后，确认状态、名单摘要与档案页仍从最新结构化名单恢复。 */
+  'arch-generated-cast-refresh': { model: true, shell: 'stage', setup: async context => {
+    await seedArch({ clear: ['worldbuilding'], core: { premise: '林岚在浓雾笼罩的孤岛修复净水站。守塔人保管旧地图，港务官为船队索取地图。断水危机不断逼近，三人必须在潮汐转变之前决定合作还是争夺资源。' } })(context)
+    const session = await uiSession(context.app)
+    const before = await readRoster(context)
+    const cleared = await context.invoke(context.page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: before.revision, expectedIdentityRevision: before.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries: [] }, session.projectPath, session)
+    assert.equal(cleared.success, true)
+    await context.reload()
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+  }, run: async context => {
+    const { page, fake } = context
+    const slots = ['检修师', '守塔人', '港务官'].map((name, i) => ({ slotId: `slot-${i + 1}`, name, role: i === 0 ? 'protagonist' : 'supporting', narrativeDuty: '共同推动孤岛生存的主线', relations: [] }))
+    fake.replyReview(prompt => {
+      if (prompt.includes('【本批必须完整生成的 slotId】')) {
+        const ids = prompt.split('【本批必须完整生成的 slotId】')[1].split('【已验证详情前缀】')[0].trim().split(/[,、\s]+/u)
+        return JSON.stringify({ entries: slots.filter(slot => ids.includes(slot.slotId)).map(({ slotId, name, role }) => ({ slotId, name, role, gender: '未知', age: '30岁', appearance: '穿防水外套', personality: '谨慎', background: '孤岛居民', abilities: '维修', motivation: '守住故乡', arc: '从独行走向合作', notes: '生存主线', currentState: { location: '孤岛', powerLevel: '普通人', physicalState: '健康', mentalState: '冷静', keyItems: '地图', recentEvents: '遭遇雾灾', updatedAtChapter: 0 } })) })
+      }
+      if (prompt.includes('【身份清单合同】')) return JSON.stringify({ slots })
+      return null
+    })
+    await page.evaluate(() => {
+      const dispatch = EventTarget.prototype.dispatchEvent
+      EventTarget.prototype.dispatchEvent = function(event) {
+        if (event.type === 'REFRESH_RESOURCE' && event.detail?.resources?.includes('characterCards') && !globalThis.__driveMissedCastRefresh) {
+          globalThis.__driveMissedCastRefresh = true
+          return true
+        }
+        return dispatch.call(this, event)
+      }
+    })
+    await openArchitecture(page)
+    await arch.primary(page).click()
+    await arch.dialog(page).waitFor()
+    await arch.selectOnly(page, ['characters', 'worldbuilding'])
+    await arch.startGenerate(page)
+    await arch.openCast(page)
+    const waiting = runSheet.anyCard(page).filter({ hasText: '等你确认' })
+    await waiting.getByRole('button', { name: '按当前选择确认', disabled: false }).waitFor({ timeout: 60000 })
+    fake.gate.hold()
+    await waiting.getByRole('button', { name: '按当前选择确认' }).click()
+    await untilGateHolds(fake.gate)
+    await openArchitecture(page)
+    const stored = await readRoster(context)
+    const summary = await arch.summary(page, 'characters').innerText()
+    assert.equal(await page.evaluate(() => globalThis.__driveMissedCastRefresh), true, '模拟一次丢失的角色刷新通知')
+    assert.equal(stored.entries.length, 3)
+    if (!/3 位角色/u.test(summary)) fake.gate.release()
+    assert.match(summary, /3 位角色/)
+    await arch.openCast(page)
+    await arch.castRow(page, '检修师').waitFor({ timeout: 10000 })
+    return { summary, names: await arch.castRoster(page).locator('.cast-row-name').allInnerTexts(), workflowStillRunning: fake.gate.waiting > 0 }
+  }, after: async ({ page, fake }) => {
+    fake.gate.release()
+    await runSheet.waitForRunDone(page)
+  } },
+
+
   /** 短世界观显示内容、徽标为不完整；只有序章的大纲徽标为待生成，页头只数已确认的两节。 */
   'arch-short-sections': { model: false, shell: 'stage', setup: seedShortSections, run: async ({ page }) => {
     await openArchitecture(page)
