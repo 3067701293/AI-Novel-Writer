@@ -6,12 +6,22 @@ class MemoryStorage {
   getItem(key: string) { return this.data.get(key) ?? null }
   setItem(key: string, value: string) { this.data.set(key, value) }
 }
+let changeSystemTheme: (dark: boolean) => void
+let documentClasses: Set<string>
 function installDomStubs() {
-  const classes = new Set<string>()
+  documentClasses = new Set<string>()
+  let dark = false
+  const listeners = new Set<() => void>()
+  const media = {
+    get matches() { return dark },
+    addEventListener: (_type: string, listener: () => void) => { listeners.add(listener) },
+    removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener) },
+  }
+  changeSystemTheme = next => { dark = next; for (const listener of listeners) listener() }
   Object.defineProperty(globalThis, 'localStorage', { value: new MemoryStorage(), configurable: true })
-  Object.defineProperty(globalThis, 'window', { value: { matchMedia: () => ({ matches: false }) }, configurable: true })
+  Object.defineProperty(globalThis, 'window', { value: { matchMedia: () => media }, configurable: true })
   Object.defineProperty(globalThis, 'document', { value: { documentElement: {
-    classList: { toggle: (name: string, force: boolean) => { if (force) classes.add(name); else classes.delete(name) } },
+    classList: { toggle: (name: string, force: boolean) => { if (force) documentClasses.add(name); else documentClasses.delete(name) } },
     style: { setProperty: vi.fn() },
   } }, configurable: true })
 }
@@ -54,7 +64,7 @@ describe('theme projection through the single appearance writer', () => {
     theme.getState().setWritingFont('noto-serif-sc')
     theme.getState().setZoom(1.2)
     const saved = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)
-    expect(saved).toMatchObject({ schemaVersion: 3, colorTheme: 'dark', writingFont: 'noto-serif-sc', zoom: 1.2 })
+    expect(saved).toMatchObject({ schemaVersion: 4, colorTheme: 'dark', writingFont: 'noto-serif-sc', zoom: 1.2 })
     expect(saved).not.toHaveProperty('shellPreference')
     expect(theme.getState().theme).toBe('dark')
     expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBeNull()
@@ -98,5 +108,34 @@ describe('theme projection through the single appearance writer', () => {
     expect(await bootstrap()).toBe(true)
     expect(theme.getState().resolvedTheme).toBe('light')
     expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe(raw)
+  })
+  it('persists system mode and follows changes without rewriting the preference; fixed themes ignore changes', async () => {
+    const { appearance, theme, bootstrap } = await stores()
+    await bootstrap()
+    changeSystemTheme(true)
+    theme.getState().setTheme('system')
+    expect(theme.getState()).toMatchObject({ theme: 'system', resolvedTheme: 'dark' })
+    expect(documentClasses.has('dark')).toBe(true)
+    const saved = localStorage.getItem(APPEARANCE_STORAGE_KEY)
+    const revision = appearance.getState().profile!.revision
+    expect(JSON.parse(saved!).colorTheme).toBe('system')
+    changeSystemTheme(false)
+    expect(theme.getState()).toMatchObject({ theme: 'system', resolvedTheme: 'light' })
+    expect(documentClasses.has('dark')).toBe(false)
+    expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(saved)
+    expect(appearance.getState().profile!.revision).toBe(revision)
+    theme.getState().setTheme('dark')
+    changeSystemTheme(true)
+    changeSystemTheme(false)
+    expect(theme.getState()).toMatchObject({ theme: 'dark', resolvedTheme: 'dark' })
+  })
+  it('restores system mode using the current system theme on restart', async () => {
+    const first = await stores()
+    await first.bootstrap()
+    first.theme.getState().setTheme('system')
+    changeSystemTheme(true)
+    const reopened = await stores()
+    await reopened.bootstrap()
+    expect(reopened.theme.getState()).toMatchObject({ theme: 'system', resolvedTheme: 'dark' })
   })
 })

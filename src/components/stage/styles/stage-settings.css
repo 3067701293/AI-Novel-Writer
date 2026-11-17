@@ -212,6 +212,8 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--s-2);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .stage-set-row-ctl .stage-select {
@@ -246,6 +248,7 @@
 
 .stage-set-themes {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 

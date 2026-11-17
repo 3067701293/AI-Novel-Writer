@@ -8,7 +8,7 @@ import RendererStartup from '../RendererStartup'
 import { useLocaleStore } from '../../../stores/locale-store'
 const originalLocale = useLocaleStore.getState()
 import { useAppearanceStore, type AppearanceBootstrapDependencies } from '../../../stores/appearance-bootstrap'
-import { APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, serializeAppearanceProfile } from '../../../shared/appearance-profile'
+import { APPEARANCE_STORAGE_KEY, V3_APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, serializeAppearanceProfile } from '../../../shared/appearance-profile'
 import { registerStartupController, type StartupEvent } from '../../../../electron/controllers/startup-controller'
 import { ipc } from '../../../services/ipc-client'
 
@@ -17,7 +17,7 @@ let root: Root
 const noticeStorageKey = 'ai-novel-writer-dismissed-migration-generation'
 /** 旧版本单独存的界面版本键：迁移不读也不写。 */
 const OLD_SHELL_STORAGE_KEY = 'ai-novel-writer-ui-version'
-const keys = [APPEARANCE_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, OLD_SHELL_STORAGE_KEY, noticeStorageKey, 'startup-unrelated-model']
+const keys = [APPEARANCE_STORAGE_KEY, V3_APPEARANCE_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, OLD_SHELL_STORAGE_KEY, noticeStorageKey, 'startup-unrelated-model']
 const dependencies = (overrides: Partial<AppearanceBootstrapDependencies> = {}): AppearanceBootstrapDependencies => ({
   waitForMainReady: async () => ({ state: 'ready', globalGeneration: '启动世代' }),
   acknowledgeReadback: async () => true,
@@ -126,7 +126,7 @@ it.each(['saved', 'newer', 'newer-dark', 'corrupt', 'removed'])('已确认高版
   await act(async () => page.getByRole('button', { name: '重置外观偏好为默认（不影响其它配置）', exact: true }).click())
   await vi.waitFor(() => expect(host.textContent).toContain('同窗口恢复的工作台'))
   expect(useAppearanceStore.getState().profile).toMatchObject({ revision: stored.startsWith('newer') ? 10 : 8, colorTheme: 'light', origin: 'author' })
-  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ schemaVersion: 3, colorTheme: 'light' })
+  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ schemaVersion: 4, colorTheme: 'light' })
   expect(acknowledgeReadback).toHaveBeenCalledTimes(2)
   expect(load).toHaveBeenCalledTimes(2)
 })
@@ -134,8 +134,8 @@ it.each(['saved', 'newer', 'newer-dark', 'corrupt', 'removed'])('已确认高版
 it.each([
   ['损坏', '{corrupt'],
   ['带外壳偏好', JSON.stringify({ ...JSON.parse(serializeAppearanceProfile({ ...INITIAL_APPEARANCE, revision: 4 })), shellPreference: 'stage' })],
-  ['未来版本', JSON.stringify({ ...JSON.parse(serializeAppearanceProfile({ ...INITIAL_APPEARANCE, revision: 4 })), schemaVersion: 4 })],
-])('冷启动时外观配置%s而受阻，点重置后进入工作台，存储写成初始的浅色 v3，RD-10 之前的配置不动', async (_, stored) => {
+  ['未来版本', JSON.stringify({ ...JSON.parse(serializeAppearanceProfile({ ...INITIAL_APPEARANCE, revision: 4 })), schemaVersion: 5 })],
+])('冷启动时外观配置%s而受阻，点重置后进入工作台，存储写成初始的浅色 v4，RD-10 之前的配置不动', async (_, stored) => {
   const previous = JSON.stringify({ schemaVersion: 1, revision: 2, shellPreference: 'writer', colorTheme: 'galaxy', zoom: 1,
     writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'author', legacyImportCompleted: true })
   localStorage.setItem(PREVIOUS_APPEARANCE_STORAGE_KEY, previous)
@@ -156,7 +156,7 @@ it.each([
   expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(stored)
   await act(async () => page.getByRole('button', { name: '重置外观偏好为默认（不影响其它配置）', exact: true }).click())
   await vi.waitFor(() => expect(host.textContent).toContain('重置后的工作台'))
-  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ schemaVersion: 3, colorTheme: 'light', origin: 'author' })
+  expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ schemaVersion: 4, colorTheme: 'light', origin: 'author' })
   expect(localStorage.getItem(PREVIOUS_APPEARANCE_STORAGE_KEY)).toBe(previous)
   expect(useAppearanceStore.getState()).toMatchObject({ phase: 'migrated' })
 })
@@ -367,6 +367,22 @@ it.each(['dark', 'light'] as const)('迁移提示条跟随外观主题用纸墨�
   const notice = host.querySelector<HTMLElement>('.startup-migration-notice')!
   const [background, ink] = [luminance(getComputedStyle(notice).backgroundColor), luminance(getComputedStyle(notice).color)]
   expect(colorTheme === 'dark' ? background < 0.05 && ink > 0.5 : background > 0.8 && ink < 0.05).toBe(true)
+})
+
+it('跟随系统时迁移提示条也实时切换深浅色', async () => {
+  let dark = false
+  const media = new EventTarget() as MediaQueryList
+  Object.defineProperty(media, 'matches', { get: () => dark })
+  vi.spyOn(window, 'matchMedia').mockReturnValue(media)
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, serializeAppearanceProfile({ ...INITIAL_APPEARANCE, colorTheme: 'system', revision: 3, origin: 'author' }))
+  const dep = dependencies({ waitForMainReady: async () => ({
+    state: 'ready', globalGeneration: '启动世代', migrationNotice: { legacySourceIgnored: true, preservedUnknownCount: 0 } }) })
+  await act(async () => root.render(<RendererStartup dependencies={dep} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('.startup-migration-notice')).not.toBeNull())
+  const container = host.querySelector<HTMLElement>('.startup-migration-notice')!.closest<HTMLElement>('.paper-ink')!
+  expect(container.dataset.theme).toBe('light')
+  await act(async () => { dark = true; media.dispatchEvent(new Event('change')) })
+  expect(container.dataset.theme).toBe('dark')
 })
 
 it('启动受阻页在深色系统主题下是深底浅字', async () => {

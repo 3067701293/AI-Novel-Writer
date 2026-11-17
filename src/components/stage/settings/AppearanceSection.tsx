@@ -1,5 +1,5 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Minus, Moon, Plus, Sun } from 'lucide-react'
+import { Minus, Monitor, Moon, Plus, Sun } from 'lucide-react'
 import type { Locale } from '../../../i18n/types'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { FONT_OPTIONS, useThemeStore, type FontId } from '../../../stores/theme-store'
@@ -24,7 +24,7 @@ function Row({ title, desc, control, children, htmlFor }: { title: string; desc?
 
 const THEME_KEYS = new Set(['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'])
 
-/** 浅色与深色两张卡片的单选组：整组一个 Tab 停靠点，方向键换选并移动焦点（与 SegmentedControl 一致，带修饰键时不接管）。 */
+/** 主题卡片的单选组：整组一个 Tab 停靠点，方向键换选并移动焦点（与 SegmentedControl 一致，带修饰键时不接管）。 */
 function ThemeChoice() {
   const text = useLocaleStore(s => s.text)
   const theme = useThemeStore(s => s.theme)
@@ -33,6 +33,7 @@ function ThemeChoice() {
   const themes = [
     { id: 'light', icon: <Sun size={18} aria-hidden="true" />, name: text('浅色', 'Light'), desc: text('纸面与墨色', 'Paper and ink') },
     { id: 'dark', icon: <Moon size={18} aria-hidden="true" />, name: text('深色', 'Dark'), desc: text('夜里写作', 'For the night') },
+    { id: 'system', icon: <Monitor size={18} aria-hidden="true" />, name: text('跟随系统', 'System'), desc: text('自动切换', 'Automatic') },
   ] as const
   const selected = themes.findIndex(option => option.id === theme)
 

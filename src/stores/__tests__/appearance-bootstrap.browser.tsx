@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppearanceStore, type AppearanceBootstrapDependencies } from '../appearance-bootstrap'
 import { createThemeStore } from '../theme-store'
 import {
-  APPEARANCE_STORAGE_KEY as KEY, LEGACY_THEME_STORAGE_KEY as THEME, PREVIOUS_APPEARANCE_STORAGE_KEY as PREVIOUS,
+  APPEARANCE_STORAGE_KEY as KEY, V3_APPEARANCE_STORAGE_KEY as V3, LEGACY_THEME_STORAGE_KEY as THEME, PREVIOUS_APPEARANCE_STORAGE_KEY as PREVIOUS,
 } from '../../shared/appearance-profile'
 import { registerStartupController, type StartupEvent } from '../../../electron/controllers/startup-controller'
 import type { AppearanceReadbackAck, StartupState } from '../../shared/startup-contract'
@@ -10,7 +10,7 @@ import { parseAppearanceProfileV1 } from '../../shared/__tests__/fixtures/appear
 
 /** 旧版本单独存的界面版本键：迁移不读也不写，只用来确认它原样留着。 */
 const OLD_SHELL = 'ai-novel-writer-ui-version'
-const KEYS = [KEY, PREVIOUS, THEME, OLD_SHELL, 'f01-unrelated']
+const KEYS = [KEY, V3, PREVIOUS, THEME, OLD_SHELL, 'f01-unrelated']
 
 /** Real Chromium localStorage/DOM, deterministic main transport contract fixtures only. */
 function dependencies(overrides: Partial<AppearanceBootstrapDependencies> = {}): AppearanceBootstrapDependencies {
@@ -36,7 +36,7 @@ beforeEach(() => { for (const key of KEYS) localStorage.removeItem(key) })
 afterEach(() => { vi.restoreAllMocks(); for (const key of KEYS) localStorage.removeItem(key) })
 
 describe('appearance bootstrap in real browser storage', () => {
-  it('waits for main, then writes v3 once and readback-acks before projecting the theme', async () => {
+  it('waits for main, then writes v4 once and readback-acks before projecting the theme', async () => {
     const original = seedLegacy('dark')
     localStorage.setItem(OLD_SHELL, 'v2')
     const store = createAppearanceStore()
@@ -45,7 +45,7 @@ describe('appearance bootstrap in real browser storage', () => {
     const ready = new Promise<Awaited<ReturnType<AppearanceBootstrapDependencies['waitForMainReady']>>>(resolve => { release = resolve })
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
     const ack = vi.fn(async () => {
-      expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 3, colorTheme: 'dark' })
+      expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 4, colorTheme: 'dark' })
       expect(store.getState().phase).toBe('pending')
       return true
     })
@@ -71,13 +71,13 @@ describe('appearance bootstrap in real browser storage', () => {
     [1, 'classic', 'paper', 'light'],
     [1, 'unset', 'dark', 'dark'],
     [2, 'stage', 'galaxy', 'dark'],
-  ] as const)('RD-10 之前的 v%s 配置（外壳 %s、主题 %s）迁成 %s 的 v3，旧键一个字节都不改，旧版本照样能读', async (schemaVersion, shellPreference, colorTheme, expected) => {
+  ] as const)('RD-10 之前的 v%s 配置（外壳 %s、主题 %s）迁成 %s 的 v4，旧键一个字节都不改，旧版本照样能读', async (schemaVersion, shellPreference, colorTheme, expected) => {
     const previous = seedPrevious({ schemaVersion, shellPreference, colorTheme })
     const store = createAppearanceStore()
     const ack = vi.fn(async () => true)
     expect(await store.getState().bootstrap(dependencies({ acknowledgeReadback: ack }))).toBe(true)
     createThemeStore(store)
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ schemaVersion: 3, revision: 5, colorTheme: expected, zoom: 1.1,
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ schemaVersion: 4, revision: 5, colorTheme: expected, zoom: 1.1,
       writingFont: 'noto-serif-sc', uiFont: 'inter', origin: 'author', legacyImportCompleted: true, legacyFontDefaultsVersion: 1 })
     expect(ack).toHaveBeenCalledWith(expect.objectContaining({ profileRevision: 5 }))
     expect(document.documentElement.classList.contains('dark')).toBe(expected === 'dark')
@@ -85,10 +85,10 @@ describe('appearance bootstrap in real browser storage', () => {
     if (schemaVersion === 1) expect(parseAppearanceProfileV1(previous)).toEqual(JSON.parse(previous))
   })
 
-  it('已有 v3 时启动不写存储，回执用原 revision；改主题、字体与缩放只写 v3，旧键都不动', async () => {
+  it('已有 v4 时启动不写存储，回执用原 revision；改主题、字体与缩放只写 v4，旧键都不动', async () => {
     const previous = seedPrevious()
     const legacy = seedLegacy()
-    const raw = JSON.stringify({ schemaVersion: 3, revision: 9, colorTheme: 'dark', zoom: 1, writingFont: 'lxgw-wenkai',
+    const raw = JSON.stringify({ schemaVersion: 4, revision: 9, colorTheme: 'dark', zoom: 1, writingFont: 'lxgw-wenkai',
       uiFont: 'noto-sans-sc', origin: 'author', legacyImportCompleted: true })
     localStorage.setItem(KEY, raw)
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
@@ -102,14 +102,64 @@ describe('appearance bootstrap in real browser storage', () => {
     theme.getState().setWritingFont('noto-serif-sc')
     theme.getState().setUiFont('inter')
     theme.getState().zoomIn()
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 3, revision: 13, colorTheme: 'light',
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 4, revision: 13, colorTheme: 'light',
       writingFont: 'noto-serif-sc', uiFont: 'inter', zoom: 1.05, origin: 'author' })
     expect(setItem.mock.calls.every(([key]) => key === KEY)).toBe(true)
     expect(localStorage.getItem(PREVIOUS)).toBe(previous)
     expect(localStorage.getItem(THEME)).toBe(legacy)
   })
 
-  it.each(['已确认', '存储里更新'] as const)('%s的配置重置后写成初始的浅色 v3，revision 递增，旧键不动', async source => {
+  it('迁移 v3 偏好后选择跟随系统，保留 v3 原文供旧版读取', async () => {
+    const old = JSON.stringify({ schemaVersion: 3, revision: 9, colorTheme: 'dark', zoom: 1.15, writingFont: 'inter',
+      uiFont: 'system', origin: 'author', legacyImportCompleted: true })
+    localStorage.setItem(V3, old)
+    const store = createAppearanceStore()
+    const theme = createThemeStore(store)
+    expect(await store.getState().bootstrap(dependencies())).toBe(true)
+    expect(store.getState().profile).toMatchObject({ revision: 9, colorTheme: 'dark', zoom: 1.15, writingFont: 'inter', uiFont: 'system' })
+    theme.getState().setTheme('system')
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 4, revision: 10, colorTheme: 'system' })
+    expect(localStorage.getItem(V3)).toBe(old)
+    const reopened = createAppearanceStore()
+    expect(await reopened.getState().bootstrap(dependencies())).toBe(true)
+    expect(reopened.getState().profile?.colorTheme).toBe('system')
+    theme.getState().setTheme('dark')
+  })
+
+  it('跟随系统时及时切换根元素，手动选择主题后停止跟随', async () => {
+    let dark = false
+    const media = new EventTarget() as MediaQueryList
+    Object.defineProperty(media, 'matches', { get: () => dark })
+    vi.spyOn(window, 'matchMedia').mockReturnValue(media)
+    const store = createAppearanceStore()
+    const theme = createThemeStore(store)
+    expect(await store.getState().bootstrap(dependencies())).toBe(true)
+    theme.getState().setTheme('system')
+    const saved = localStorage.getItem(KEY)
+    expect(theme.getState().resolvedTheme).toBe('light')
+    dark = true
+    media.dispatchEvent(new Event('change'))
+    expect(theme.getState().resolvedTheme).toBe('dark')
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(localStorage.getItem(KEY)).toBe(saved)
+    theme.getState().setTheme('light')
+    dark = false
+    media.dispatchEvent(new Event('change'))
+    dark = true
+    media.dispatchEvent(new Event('change'))
+    expect(theme.getState().resolvedTheme).toBe('light')
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+  })
+
+  it('损坏的 v3 偏好不被覆盖，也不创建 v4', async () => {
+    localStorage.setItem(V3, '{broken')
+    const store = createAppearanceStore()
+    expect(await store.getState().bootstrap(dependencies())).toBe(false)
+    expect(localStorage.getItem(V3)).toBe('{broken')
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+
+  it.each(['已确认', '存储里更新'] as const)('%s的配置重置后写成初始的浅色 v4，revision 递增，旧键不动', async source => {
     const previous = seedPrevious()
     const store = createAppearanceStore()
     await store.getState().bootstrap(dependencies())
@@ -120,7 +170,7 @@ describe('appearance bootstrap in real browser storage', () => {
       revision += 5
     }
     expect(store.getState().resetAppearance()).toBe(true)
-    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 3, colorTheme: 'light', revision: revision + 1, origin: 'author' })
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ schemaVersion: 4, colorTheme: 'light', revision: revision + 1, origin: 'author' })
     expect(localStorage.getItem(PREVIOUS)).toBe(previous)
     expect(await store.getState().bootstrap(dependencies())).toBe(true)
     expect(store.getState()).toMatchObject({ phase: 'migrated' })
@@ -137,7 +187,7 @@ describe('appearance bootstrap in real browser storage', () => {
       waitForMainReady: async () => handlers.get('startup:get-state')!(event) as StartupState,
       acknowledgeReadback: async (ack: AppearanceReadbackAck) => handlers.get('startup:appearance-ack')!(event, ack) as boolean,
     }
-    localStorage.setItem(KEY, JSON.stringify({ schemaVersion: 3, revision: 9, colorTheme: 'dark', zoom: 1, writingFont: 'lxgw-wenkai',
+    localStorage.setItem(KEY, JSON.stringify({ schemaVersion: 4, revision: 9, colorTheme: 'dark', zoom: 1, writingFont: 'lxgw-wenkai',
       uiFont: 'noto-sans-sc', origin: 'author', legacyImportCompleted: true }))
     expect(await createAppearanceStore().getState().bootstrap(main)).toBe(true)
 
@@ -155,7 +205,7 @@ describe('appearance bootstrap in real browser storage', () => {
     if (kind === 'previous-json') localStorage.setItem(PREVIOUS, '{broken')
     if (kind === 'previous-stage-in-v1') seedPrevious({ schemaVersion: 1, shellPreference: 'stage' })
     if (kind === 'canonical-json') localStorage.setItem(KEY, '{broken')
-    if (kind === 'canonical-shell') localStorage.setItem(KEY, JSON.stringify({ schemaVersion: 3, revision: 2, shellPreference: 'stage', colorTheme: 'light',
+    if (kind === 'canonical-shell') localStorage.setItem(KEY, JSON.stringify({ schemaVersion: 4, revision: 2, shellPreference: 'stage', colorTheme: 'light',
       zoom: 1, writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'author', legacyImportCompleted: true }))
     const before = [localStorage.getItem(KEY), localStorage.getItem(PREVIOUS), localStorage.getItem(THEME)]
     localStorage.setItem('f01-unrelated', '不变')

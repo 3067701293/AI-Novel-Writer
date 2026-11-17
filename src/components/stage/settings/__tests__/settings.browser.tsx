@@ -274,7 +274,7 @@ describe('设置页', () => {
     await mount()
     const radios = () => [...host!.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="主题"] [role="radio"]')]
     expect(radios().map(radio => [radio.textContent, radio.getAttribute('aria-checked'), radio.tabIndex]))
-      .toEqual([['浅色纸面与墨色', 'true', 0], ['深色夜里写作', 'false', -1]])
+      .toEqual([['浅色纸面与墨色', 'true', 0], ['深色夜里写作', 'false', -1], ['跟随系统自动切换', 'false', -1]])
 
     radios()[0].focus()
     await key('ArrowRight', radios()[0], { altKey: true })
@@ -282,7 +282,14 @@ describe('设置页', () => {
     await key('ArrowRight', radios()[0])
     expect(setTheme).toHaveBeenCalledWith('dark')
     expect(document.activeElement).toBe(radios()[1])
-    expect(radios().map(radio => radio.tabIndex)).toEqual([-1, 0])
+    expect(radios().map(radio => radio.tabIndex)).toEqual([-1, 0, -1])
+    await key('ArrowRight', radios()[1])
+    expect(setTheme).toHaveBeenCalledWith('system')
+    expect(document.activeElement).toBe(radios()[2])
+    expect(radios().map(radio => radio.tabIndex)).toEqual([-1, -1, 0])
+    await key('ArrowRight', radios()[2])
+    expect(setTheme).toHaveBeenLastCalledWith('light')
+    expect(document.activeElement).toBe(radios()[0])
   })
 
   it('返回或 Esc 关闭设置页；书房里写「返回书房」', async () => {

@@ -1,15 +1,24 @@
 import { create } from 'zustand'
 import { useLocaleStore } from './locale-store'
 import {
-  APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, LEGACY_THEME_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY,
-  AppearanceProfileError, migrateLegacyAppearance, migratePreviousAppearance, parseAppearanceProfile, serializeAppearanceProfile,
+  APPEARANCE_STORAGE_KEY, V3_APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, LEGACY_THEME_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY,
+  AppearanceProfileError, migrateLegacyAppearance, migratePreviousAppearance, migrateV3Appearance, parseAppearanceProfile, serializeAppearanceProfile,
   type AppearancePatch, type CanonicalAppearanceProfile, type ColorTheme,
 } from '../shared/appearance-profile'
 import { mayHydrateAppearance } from '../shared/project-storage'
 import type { AppearanceReadbackAck, StartupState } from '../shared/startup-contract'
 export type { AppearanceReadbackAck } from '../shared/startup-contract'
 /** 系统当前的深浅色：外观偏好还没读出来（或要新建）时用它。 */
-export const systemColorTheme = (): ColorTheme => window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+export const systemColorTheme = (): ColorTheme => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+
+export function subscribeSystemColorTheme(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => undefined
+  const query = window.matchMedia('(prefers-color-scheme: dark)')
+  if (typeof query.addEventListener !== 'function') return () => undefined
+  query.addEventListener('change', onChange)
+  return () => query.removeEventListener('change', onChange)
+}
 
 export interface AppearanceBootstrapDependencies {
   /** Main's real startup coordinator. Renderer fallback must never manufacture ready. */
@@ -30,12 +39,14 @@ export interface AppearanceBootstrapState {
 }
 
 /**
- * 读出这台机器上的外观偏好：已有 v3 就用它；没有时依次从 RD-10 之前的配置、更早的主题键迁移，都没有就用初始偏好。
+ * 读出这台机器上的外观偏好：已有 v4 就用它；没有时依次从 v3、RD-10 之前的配置、更早的主题键迁移。
  * 旧键只读，回退到旧版本时它们原样还在。
  */
 function readOrMigrate(storage: Pick<Storage, 'getItem'>, systemTheme: () => ColorTheme): { profile: CanonicalAppearanceProfile; stored: string | null } {
   const stored = storage.getItem(APPEARANCE_STORAGE_KEY)
   if (stored !== null) return { profile: parseAppearanceProfile(stored), stored }
+  const v3 = storage.getItem(V3_APPEARANCE_STORAGE_KEY)
+  if (v3 !== null) return { profile: migrateV3Appearance(v3), stored: null }
   const previous = storage.getItem(PREVIOUS_APPEARANCE_STORAGE_KEY)
   if (previous !== null) return { profile: migratePreviousAppearance(previous), stored: null }
   return { profile: migrateLegacyAppearance(storage.getItem(LEGACY_THEME_STORAGE_KEY), systemTheme()), stored: null }

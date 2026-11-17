@@ -12,10 +12,12 @@
         var bgMap = { light: '#F7F3E8', galaxy: '#0A1628', paper: '#F7F3E8', dark: '#1E1E1E' };
         var theme = 'paper';
         try {
+          var profile = localStorage.getItem('ai-novel-writer-appearance-v4') || localStorage.getItem('ai-novel-writer-appearance-v3');
           var raw = localStorage.getItem('ai-novel-writer-theme');
-          if (raw) {
-            var state = JSON.parse(raw).state || {};
-            var candidate = state.resolvedTheme || state.theme;
+          if (profile || raw) {
+            var state = profile ? JSON.parse(profile) : JSON.parse(raw).state || {};
+            var candidate = profile ? state.colorTheme : state.resolvedTheme || state.theme;
+            if (candidate === 'system') candidate = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
             if (candidate === 'night') candidate = 'dark'; // 兼容旧版
             if (Object.prototype.hasOwnProperty.call(bgMap, candidate)) {
               theme = candidate;

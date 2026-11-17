@@ -1,19 +1,21 @@
 /**
- * 外观偏好：浅色或深色、缩放与两种字体，存在渲染进程的 localStorage。
- * v3 起换了新键：RD-10 之前的配置（带外壳偏好与 galaxy、paper 主题）只读不写，回退到旧版本时它原样还在。
+ * 外观偏好：浅色、深色或跟随系统，以及缩放与两种字体，存在渲染进程的 localStorage。
+ * v4 使用新键，以保留旧版不认识「跟随系统」的 v3 配置，供回退时读取。
  */
-export const APPEARANCE_STORAGE_KEY = 'ai-novel-writer-appearance-v3'
+export const APPEARANCE_STORAGE_KEY = 'ai-novel-writer-appearance-v4'
+export const V3_APPEARANCE_STORAGE_KEY = 'ai-novel-writer-appearance-v3'
 export const PREVIOUS_APPEARANCE_STORAGE_KEY = 'ai-novel-writer-appearance'
 /** 更早版本分开存的主题，迁移只读。 */
 export const LEGACY_THEME_STORAGE_KEY = 'ai-novel-writer-theme'
 
 export type ColorTheme = 'light' | 'dark'
+export type AppearanceTheme = ColorTheme | 'system'
 export type AppearanceFont = 'inter' | 'noto-sans-sc' | 'lxgw-wenkai' | 'noto-serif-sc' | 'system'
 
 /** 内存里的外观偏好。schemaVersion 只出现在存储里。 */
 export interface CanonicalAppearanceProfile {
   revision: number
-  colorTheme: ColorTheme
+  colorTheme: AppearanceTheme
   zoom: number
   writingFont: AppearanceFont
   uiFont: AppearanceFont
@@ -59,7 +61,7 @@ function sharedFieldsValid(value: Record<string, unknown>): boolean {
       || (Number.isSafeInteger(value.legacyFontDefaultsVersion) && Number(value.legacyFontDefaultsVersion) >= 0))
 }
 
-function canonical(value: Record<string, unknown>, colorTheme: ColorTheme): CanonicalAppearanceProfile {
+function canonical(value: Record<string, unknown>, colorTheme: AppearanceTheme): CanonicalAppearanceProfile {
   const profile: CanonicalAppearanceProfile = {
     revision: value.revision as number, colorTheme, zoom: value.zoom as number,
     writingFont: value.writingFont as AppearanceFont, uiFont: value.uiFont as AppearanceFont,
@@ -69,27 +71,36 @@ function canonical(value: Record<string, unknown>, colorTheme: ColorTheme): Cano
   return profile
 }
 
-function assertV3(value: unknown): asserts value is Record<string, unknown> {
-  if (!record(value) || value.schemaVersion !== 3 || !sharedFieldsValid(value)
-    || (value.colorTheme !== 'light' && value.colorTheme !== 'dark')) throw new AppearanceProfileError('APPEARANCE_PROFILE_INVALID')
+function assertVersion(value: unknown, version: 3 | 4): asserts value is Record<string, unknown> {
+  if (!record(value) || value.schemaVersion !== version || !sharedFieldsValid(value)
+    || (value.colorTheme !== 'light' && value.colorTheme !== 'dark' && !(version === 4 && value.colorTheme === 'system'))) {
+    throw new AppearanceProfileError('APPEARANCE_PROFILE_INVALID')
+  }
   if (Object.keys(value).some(key => !V3_FIELDS.includes(key))) throw new AppearanceProfileError('APPEARANCE_UNKNOWN_FIELDS')
 }
 
-/** 读取已保存的 v3 配置，严格校验：别的版本、皮肤、外壳偏好等多出来的字段都拒绝。 */
+/** 读取已保存的 v4 配置，严格校验：别的版本、皮肤、外壳偏好等多出来的字段都拒绝。 */
 export function parseAppearanceProfile(raw: string): CanonicalAppearanceProfile {
   const value = parseJson(raw, 'APPEARANCE_JSON_INVALID')
-  assertV3(value)
-  return canonical(value, value.colorTheme as ColorTheme)
+  assertVersion(value, 4)
+  return canonical(value, value.colorTheme as AppearanceTheme)
 }
 
 export function serializeAppearanceProfile(profile: CanonicalAppearanceProfile): string {
-  const stored = { schemaVersion: 3, ...profile }
-  assertV3(stored)
+  const stored = { schemaVersion: 4, ...profile }
+  assertVersion(stored, 4)
   return JSON.stringify(stored)
 }
 
+/** v3 只接受浅色和深色；迁移后保留原键，供旧版读取。 */
+export function migrateV3Appearance(raw: string): CanonicalAppearanceProfile {
+  const value = parseJson(raw, 'APPEARANCE_JSON_INVALID')
+  assertVersion(value, 3)
+  return canonical(value, value.colorTheme as ColorTheme)
+}
+
 /**
- * RD-10 之前的配置（schemaVersion 1、2）按它当时的规则严格校验后迁成 v3：主题按 PREVIOUS_THEME 换算，外壳偏好丢弃，
+ * RD-10 之前的配置（schemaVersion 1、2）按它当时的规则严格校验后迁入：主题按 PREVIOUS_THEME 换算，外壳偏好丢弃，
  * 修订号、缩放、字体与来源照搬。只读旧键，不改它。
  */
 export function migratePreviousAppearance(raw: string): CanonicalAppearanceProfile {

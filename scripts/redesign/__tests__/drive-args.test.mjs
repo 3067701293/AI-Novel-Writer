@@ -98,8 +98,13 @@ it('启动失败的取证：截图失败也照样写 DOM 与无障碍树，且�
   await captureFailure(undefined, base)
 })
 
-it('外观写入跟着被测构建走：head 只有 v3 键，只改主题；trunk 只有旧键，照旧写外壳偏好与 v1、v2', () => {
+it('外观写入跟着被测构建走：优先 v4，其次 v3，旧构建照旧写外壳偏好', () => {
   const v3 = { schemaVersion: 3, revision: 4, colorTheme: 'light', zoom: 1, writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'legacy-import', legacyImportCompleted: true }
+  const v4 = { ...v3, schemaVersion: 4 }
+  assert.deepEqual(appearanceWrite({ v4: JSON.stringify(v4), v3: JSON.stringify(v3), previous: null }, { theme: 'dark', shell: 'stage' }), {
+    key: 'ai-novel-writer-appearance-v4',
+    value: { ...v4, colorTheme: 'dark', revision: 5, origin: 'author' },
+  })
   assert.deepEqual(appearanceWrite({ v3: JSON.stringify(v3), previous: JSON.stringify({ schemaVersion: 1 }) }, { theme: 'dark', shell: 'stage' }), {
     key: 'ai-novel-writer-appearance-v3',
     value: { ...v3, colorTheme: 'dark', revision: 5, origin: 'author' },

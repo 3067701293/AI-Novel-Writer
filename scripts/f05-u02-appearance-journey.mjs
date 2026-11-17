@@ -17,7 +17,7 @@ const expectedExe = option('exe-sha256')
 const expectedAsar = option('asar-sha256')
 const executablePath = resolveWindowsExecutable(packageDir ?? '')
 const asarPath = path.join(packageDir ?? '', 'resources', 'app.asar')
-const appearanceKey = 'ai-novel-writer-appearance-v3'
+const appearanceKey = 'ai-novel-writer-appearance-v4'
 const previousAppearanceKey = 'ai-novel-writer-appearance'
 const runId = randomUUID()
 const receiptPath = path.join(repository, '.runtime', '.cache', 'f05-u02-appearance', runId, 'receipt.json')
@@ -137,14 +137,14 @@ async function main() {
       libraryVisible: Boolean(document.querySelector('.stage-library')),
     }), { key: appearanceKey, previousKey: previousAppearanceKey })
     const freshProfile = await stored(page)
-    assert.equal(freshProfile.schemaVersion, 3, 'Fresh install must write the v3 appearance profile')
+    assert.equal(freshProfile.schemaVersion, 4, 'Fresh install must write the v4 appearance profile')
     assert.equal(freshProfile.colorTheme, 'light', 'Fresh install starts on the light paper-ink theme')
-    assert.equal(Object.hasOwn(freshProfile, 'shellPreference'), false, 'v3 profile has no shell preference')
+    assert.equal(Object.hasOwn(freshProfile, 'shellPreference'), false, 'v4 profile has no shell preference')
     assert.equal(firstLaunchObservation.previousAppearanceRaw, null, 'Fresh install must not write the pre-RD-10 appearance key')
     assert.deepEqual(firstLaunchObservation.shellPresentations, ['stage'])
     await stage.root(page).locator('.stage-library').waitFor({ state: 'visible' })
     assert.equal(await shellTheme(page), 'light')
-    pass('fresh-install-stage-default', 'U02.A01', 'No appearance preference was seeded; first launch opens the paper-ink library in light and writes only the v3 profile')
+    pass('fresh-install-stage-default', 'U02.A01', 'No appearance preference was seeded; first launch opens the paper-ink library in light and writes only the v4 profile')
 
     currentStep = 'U02.A03'
     await openAppearance(page)

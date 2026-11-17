@@ -10,8 +10,8 @@ import { STAGE_SHELL } from './redesign/pages/stage.mjs'
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const root = path.join(repositoryRoot, '.runtime', '.cache', 'default-startup-acceptance', randomUUID())
 const packageJson = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8'))
-// RD-10 起外观只读写 v3 键；旧键（v1、v2）只读不写。两个都去掉，下次启动就从更早的主题键迁移。
-const appearanceKey = 'ai-novel-writer-appearance-v3'
+// 当前外观写入 v4 键；旧键只读不写。
+const appearanceKey = 'ai-novel-writer-appearance-v4'
 const previousAppearanceKey = 'ai-novel-writer-appearance'
 const themeKey = 'ai-novel-writer-theme'
 const shellKey = 'ai-novel-writer-ui-version'
@@ -79,7 +79,7 @@ async function verify() {
           theme: localStorage.getItem(themeKey), shell: localStorage.getItem(shellKey), unrelated: localStorage.getItem('startup-unrelated-selection'),
         }), { appearanceKey, previousAppearanceKey, themeKey, shellKey })
         assert.equal(stored.previous, null, 'migration must not write the previous appearance key')
-        assert.equal(stored.profile.schemaVersion, 3)
+        assert.equal(stored.profile.schemaVersion, 4)
         assert.equal(stored.profile.colorTheme, 'dark')
         assert.equal(stored.profile.zoom, 1.1)
         assert.equal(stored.profile.writingFont, 'system')

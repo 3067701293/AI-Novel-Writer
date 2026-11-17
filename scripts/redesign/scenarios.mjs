@@ -866,6 +866,61 @@ export const STAGE_SCENARIOS = {
     assert.equal(await page.getByRole('radio', { name: /^深色/ }).getAttribute('aria-checked'), 'true')
     assert.deepEqual(await chromeContrastFailures(page), [], '深色设置页文字对比度不足')
   } },
+  'stage-settings-system': { model: false, shell: 'stage', setup: seedStageSample, run: async context => {
+    const key = 'ai-novel-writer-appearance-v4'
+    const radio = name => context.page.getByRole('radiogroup', { name: '主题' }).getByRole('radio', { name: new RegExp(`^${name}`) })
+    const stored = () => context.page.evaluate(key => localStorage.getItem(key), key)
+    // 只切换这个隔离 Electron 进程的外观，不修改操作系统设置。
+    const setSystemTheme = async source => {
+      await context.app.evaluate(({ nativeTheme }, source) => { nativeTheme.themeSource = source }, source)
+      await context.page.waitForFunction(dark => window.matchMedia('(prefers-color-scheme: dark)').matches === dark, source === 'dark')
+    }
+    const assertTheme = async expected => {
+      await stage.root(context.page).and(context.page.locator(`[data-theme="${expected}"]`)).waitFor({ state: 'visible' })
+      assert.equal(await context.page.evaluate(() => document.documentElement.classList.contains('dark')), expected === 'dark')
+    }
+    // Playwright 默认模拟浅色；清除后才能收到 Electron nativeTheme 的真实媒体查询事件。
+    await context.page.emulateMedia({ colorScheme: null, reducedMotion: 'reduce' })
+    await stage.openSettings(context.page)
+    await stage.showSettingsPage(context.page, '外观')
+    await setSystemTheme('dark')
+    await radio('跟随系统').click()
+    await assertTheme('dark')
+    const saved = await stored()
+    assert.equal(JSON.parse(saved).colorTheme, 'system')
+    await setSystemTheme('light')
+    await assertTheme('light')
+    assert.equal(await stored(), saved, '系统切换不会改写作者的跟随系统偏好')
+    assert.deepEqual(await chromeContrastFailures(context.page), [], '跟随系统的浅色设置页文字对比度不足')
+    await context.shoot('stage-settings-system-light')
+    await setSystemTheme('dark')
+    await assertTheme('dark')
+    assert.equal(await stored(), saved)
+    assert.deepEqual(await chromeContrastFailures(context.page), [], '跟随系统的深色设置页文字对比度不足')
+    await context.shoot('stage-settings-system-dark')
+
+    await context.restart()
+    await context.page.emulateMedia({ colorScheme: null, reducedMotion: 'reduce' })
+    const restartTheme = await context.app.evaluate(({ nativeTheme }) => nativeTheme.shouldUseDarkColors ? 'dark' : 'light')
+    await assertTheme(restartTheme)
+    assert.equal(await stored(), saved, '冷启动后仍保留跟随系统，使用启动时的系统外观')
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+    await stage.openSettings(context.page)
+    await stage.showSettingsPage(context.page, '外观')
+    assert.equal(await radio('跟随系统').getAttribute('aria-checked'), 'true')
+    for (const [label, theme, opposite] of [['浅色', 'light', 'dark'], ['深色', 'dark', 'light']]) {
+      await radio(label).click()
+      await assertTheme(theme)
+      await setSystemTheme(theme)
+      await setSystemTheme(opposite)
+      await assertTheme(theme)
+      assert.equal(JSON.parse(await stored()).colorTheme, theme, '手动选择的主题不再跟随系统')
+    }
+    await radio('跟随系统').click()
+    await setSystemTheme('dark')
+    await assertTheme('dark')
+    return { systemThemes: ['dark', 'light', 'dark'], restartTheme, fixedThemes: ['light', 'dark'] }
+  } },
   'stage-settings-model': { model: false, shell: 'stage', setup: seedStageSample, run: async ({ page }) => {
     await stage.openSettings(page)
     const models = page.getByRole('list', { name: 'AI 模型' })
@@ -1102,33 +1157,35 @@ export const STAGE_SCENARIOS = {
     await stage.waitForProse(page, firstLine(FIXTURE_PROSE))
   } },
   /**
-   * RD-10 之前的外观配置只在旧键里：去掉 v3 键、写入旧键后重载，按旧主题迁成深色或浅色，不阻塞启动，旧键逐字节不变（供回滚）。
+   * RD-10 之前的外观配置只在旧键里：去掉新版键、写入旧键后重载，按旧主题迁成深色或浅色，旧键逐字节不变。
    * galaxy 与 paper 各走一遍，外壳偏好写成旧外壳也照样进纸墨外壳。
    */
   'stage-migrate': { model: false, run: async ({ page, reload }) => {
     const previousKey = 'ai-novel-writer-appearance'
     const v3Key = 'ai-novel-writer-appearance-v3'
+    const v4Key = 'ai-novel-writer-appearance-v4'
+    const currentVersion = await page.evaluate(key => localStorage.getItem(key) !== null ? 4 : 3, v4Key)
     const observed = []
     for (const [schemaVersion, colorTheme, shellPreference, expected] of [[1, 'galaxy', 'writer', 'dark'], [2, 'paper', 'classic', 'light']]) {
       const previous = JSON.stringify({ schemaVersion, revision: 7, shellPreference, colorTheme, zoom: 1.1,
         writingFont: 'noto-serif-sc', uiFont: 'inter', origin: 'author', legacyImportCompleted: true, legacyFontDefaultsVersion: 1 })
-      await page.evaluate(([v3, key, raw]) => { localStorage.removeItem(v3); localStorage.setItem(key, raw) }, [v3Key, previousKey, previous])
+      await page.evaluate(([v4, v3, key, raw]) => { localStorage.removeItem(v4); localStorage.removeItem(v3); localStorage.setItem(key, raw) }, [v4Key, v3Key, previousKey, previous])
       await reload()
       await stage.root(page).waitFor({ state: 'visible' })
-      const stored = await page.evaluate(([v3, key]) => ({ v3: JSON.parse(localStorage.getItem(v3) ?? 'null'), previous: localStorage.getItem(key) }), [v3Key, previousKey])
+      const stored = await page.evaluate(([current, key]) => ({ profile: JSON.parse(localStorage.getItem(current) ?? 'null'), previous: localStorage.getItem(key) }), [currentVersion === 4 ? v4Key : v3Key, previousKey])
       observed.push({
         from: colorTheme,
         theme: await stage.root(page).getAttribute('data-theme'),
         dark: await page.evaluate(() => document.documentElement.classList.contains('dark')),
-        v3: { schemaVersion: stored.v3?.schemaVersion, colorTheme: stored.v3?.colorTheme, zoom: stored.v3?.zoom },
+        profile: { schemaVersion: stored.profile?.schemaVersion, colorTheme: stored.profile?.colorTheme, zoom: stored.profile?.zoom },
         previousUnchanged: stored.previous === previous,
         blocked: await page.getByRole('heading', { name: '启动尚未完成' }).count() > 0,
       })
       assert.equal(observed.at(-1).theme, expected)
     }
     assert.deepEqual(observed, [
-      { from: 'galaxy', theme: 'dark', dark: true, v3: { schemaVersion: 3, colorTheme: 'dark', zoom: 1.1 }, previousUnchanged: true, blocked: false },
-      { from: 'paper', theme: 'light', dark: false, v3: { schemaVersion: 3, colorTheme: 'light', zoom: 1.1 }, previousUnchanged: true, blocked: false },
+      { from: 'galaxy', theme: 'dark', dark: true, profile: { schemaVersion: currentVersion, colorTheme: 'dark', zoom: 1.1 }, previousUnchanged: true, blocked: false },
+      { from: 'paper', theme: 'light', dark: false, profile: { schemaVersion: currentVersion, colorTheme: 'light', zoom: 1.1 }, previousUnchanged: true, blocked: false },
     ], '旧主题迁成纸墨的深色或浅色，旧键原样保留')
   } },
   'stage-modal-layers': { model: false, shell: 'stage', setup: seedStageSample, run: async ({ app, page }) => {
