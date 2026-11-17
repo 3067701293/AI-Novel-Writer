@@ -23,6 +23,7 @@ import { CharacterAssetService } from './services/character-asset-service'
 import { projectAccess } from './services/project-access'
 import { getProjectDataRoot } from './services/project-data-locator'
 import { CloudProjectBindingStore } from './services/cloud-project-binding-store'
+import { registerSharedProjectController } from './controllers/shared-project-controller'
 
 /**
  * 注册所有 IPC 通道 — 在主进程启动时调用
@@ -47,6 +48,7 @@ export function registerIPCHandlers() {
   registerExternalFileGrantController()
   registerGenerationController(registerLLMController())
   registerDatabaseController()
+  registerSharedProjectController()
   registerCharacterAvatarController({
     resolveService(_event, context) {
       let active

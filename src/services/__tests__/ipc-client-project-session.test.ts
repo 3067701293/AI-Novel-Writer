@@ -36,6 +36,15 @@ afterEach(() => {
 })
 
 describe('project-scoped IPC session transport', () => {
+  it('uses the same frozen session for shared project writes and optional history requests', async () => {
+    await ipc.invoke('shared-project:history')
+    expect(invoke).toHaveBeenLastCalledWith('shared-project:history',
+      { projectId: 'project-A', leaseId: 'lease-A', projectPath: 'C:/projects/A' })
+    setActiveProjectSessionContext(null)
+    await expect(ipc.invoke('shared-project:read', { kind: 'config' })).rejects.toThrow('GENERATION_PROJECT_SESSION_REQUIRED')
+    await ipc.invoke('shared-project:describe', 'C:/projects/A')
+    expect(invoke).toHaveBeenLastCalledWith('shared-project:describe', 'C:/projects/A')
+  })
   it('rejects a missing canonical bridge without invoking the legacy write API', async () => {
     Object.defineProperty(globalThis, 'window', {
       configurable: true,

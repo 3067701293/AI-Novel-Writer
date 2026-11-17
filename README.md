@@ -116,7 +116,13 @@
 
 ![深色主题下的正文单章视图](docs/assets/readme/v130-zh-chapter-dark.webp)
 
-源码开发版的 [AI 转发站](tools/ai-relay/README.md)还支持通过 Codex app-server 使用本机已登录的 ChatGPT 账号自动生成，或通过 CLI、桌面 MCP 交回结果。它提供任务独占领取、JSON 校验、超时与中断恢复；“完成本次工作流”以书童保存后报告的状态为准。
+## 与桌面 Agent 共用小说
+
+源码开发版新增共享项目服务，可让 Codex、Claude Desktop 读取和修改书童当前打开的小说配置、架构、角色、蓝图和最新章节稿件，不需要模型 API Key。修改经版本检查和数据库事务保存；正文新增草稿版本，界面刷新时保留未保存的本地编辑。
+
+第一版需要运行书童并打开目标作品。MCP 配置、命令行入口和当前范围见[共享项目服务使用说明](tools/shared-project/README.md)。原有生成按钮、提示词模板和 AI 转发站继续工作。
+
+源码开发版的 [AI 转发站](tools/ai-relay/README.md)还支持通过 Codex app-server 使用本机已登录的 ChatGPT 账号自动生成，或通过 CLI、桌面 MCP 交回结果。它提供任务独占领取、JSON 校验、超时与中断恢复；“完成本次工作流”以书童保存后报告的状态为准。它与共享项目服务各自承担生成转发和作品资料读写。
 
 ## 支持的模型与服务
 

@@ -114,7 +114,13 @@ Appearance offers light and dark. The interface is available in Chinese and Engl
 
 ![Single-chapter view in the dark theme](docs/assets/readme/v130-en-chapter-dark.webp)
 
-The source development build's [AI relay](tools/ai-relay/README.md) also supports automatic generation through Codex app-server using the locally signed-in ChatGPT account, plus CLI and desktop MCP handoffs. Tasks use exclusive leases, JSON validation, deadlines, and interrupted-request recovery. A workflow is complete only after ShuTong reports that its save steps have finished.
+## Share a novel with desktop agents
+
+The source development build adds a shared project service for Codex and Claude Desktop. Agents can read and edit the novel configuration, architecture, cast, chapter blueprints, and latest prose in the same project database, without a model API key. Saves check source revisions and commit atomically; prose edits create new draft versions. The UI refreshes while preserving unsaved local edits.
+
+This first version requires ShuTong to be running with the target novel open. See the [shared project service guide](tools/shared-project/README.md) for MCP configuration, CLI usage, and scope. Existing generation buttons, prompt templates, and the AI relay remain available.
+
+The source development build's [AI relay](tools/ai-relay/README.md) also supports automatic generation through Codex app-server using the locally signed-in ChatGPT account, plus CLI and desktop MCP handoffs. Tasks use exclusive leases, JSON validation, deadlines, and interrupted-request recovery. A workflow is complete only after ShuTong reports that its save steps have finished. The relay handles generation; the shared project service handles novel data.
 
 ## Supported models and services
 

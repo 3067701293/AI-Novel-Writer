@@ -7,13 +7,14 @@ import { applyM03ReviewCycle, applyM06ReviewCycleMerge, createM03Migration, crea
 import { applyM04ImportEffectLedger, createM04Migration } from './m04-import-effect-ledger'
 import { applyM05CharacterAssets, createM05Migration } from './m05-character-assets'
 import { createM00Migration } from './m00-baseline'
+import { createM07Migration, M07_SHARED_PROJECT_SQL } from './m07-shared-project'
 import { initializeLegacyBaselineSchema, applyBaselineTables } from './baseline-schema'
 import { ensureBaselineBlueprintTables } from './baseline-blueprint-schema'
 import { SqliteSchemaAdapter, sqliteSchemaFingerprint } from './sqlite-schema-adapter'
 
 const require = createRequire(import.meta.url)
 const Database = require('better-sqlite3') as typeof import('better-sqlite3')
-export const CURRENT_DESKTOP_SCHEMA_VERSION = 7
+export const CURRENT_DESKTOP_SCHEMA_VERSION = 8
 let installed: MigrationRegistry | undefined
 
 function installKnownDonorAvatarColumn(db: import('better-sqlite3').Database): void {
@@ -78,10 +79,14 @@ export function getDesktopMigrationRegistry(): MigrationRegistry {
     const m06 = createM06Migration({ database: native,
       verifyKnownSchema: db => mergeSnapshotFingerprints.has(sqliteSchemaFingerprint(native(db)))
         && verifyM02CharacterIdentity(native(db)) })
-    installed = createMigrationRegistry([m00, m01, m02, m03, m04, m05, m06], [
+    for (const db of references) db.exec(M07_SHARED_PROJECT_SQL)
+    const sharedProjectSchemas = schemas(8), sharedProjectFingerprints = new Set(sharedProjectSchemas.map(item => item.fingerprint))
+    const m07 = createM07Migration(db => sharedProjectFingerprints.has(sqliteSchemaFingerprint(native(db)))
+      && verifyM02CharacterIdentity(native(db)))
+    installed = createMigrationRegistry([m00, m01, m02, m03, m04, m05, m06, m07], [
       ...sourceSchemas, ...baselineSchemas.map(schema => ({ ...schema, version: 0 })),
       ...baselineSchemas, ...generationSchemas, ...identitySchemas,
-      ...reviewCycleSchemas, ...importEffectSchemas, ...characterAssetSchemas, ...mergeSnapshotSchemas,
+      ...reviewCycleSchemas, ...importEffectSchemas, ...characterAssetSchemas, ...mergeSnapshotSchemas, ...sharedProjectSchemas,
     ])
     return installed
   } finally { reference.close(); donor.close() }
