@@ -533,7 +533,17 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     this.selectedCandidateDrafts = Object.freeze([...(options.selectedCandidateDrafts ?? [])])
   }
 
-  async execute({ step, context, callbacks }: CommandExecuteParams): Promise<string> {
+  async execute(params: CommandExecuteParams): Promise<string> {
+    return this.run(params, false)
+  }
+
+  /** Render the same source materials and instructions without opening a model run or saving a draft. */
+  async exportPrompt(params: CommandExecuteParams): Promise<string> {
+    if (this.resumeHandle) throw new Error('GENERATION_DRAFT_EXPORT_RECOVERY_UNSUPPORTED')
+    return this.run(params, true)
+  }
+
+  private async run({ step, context, callbacks }: CommandExecuteParams, exportOnly: boolean): Promise<string> {
     const uiText = (zhCNText: string, enUSText: string) => workflowUiText(context, zhCNText, enUSText)
     const expectedProjectPath = this.chapterInfo.projectPath
     const projectSession = requireWorkflowProjectSession(context)
@@ -549,7 +559,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     }
     const novelConfig = Object.freeze({ ...project.novelConfig })
     const writingLanguage = workflowWritingLanguage(context)
-    const defaultMain = this.dependencies.createRuntime === DEFAULT_DEPENDENCIES.createRuntime
+    const defaultMain = !exportOnly && this.dependencies.createRuntime === DEFAULT_DEPENDENCIES.createRuntime
     const isFirstChapter = this.chapterInfo.chapterNumber === 1
     const templateKey = isFirstChapter ? 'first_chapter_draft' : 'next_chapter_draft'
     const writerChapterInfo = toWriterChapterInfo(this.chapterInfo)
@@ -844,6 +854,14 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const outlinePrompt = draftShortOutlinePrompt(writingLanguage, prompt)
     const withSkill = (content: string) => injectWritingSkillIntoTask({ purpose: 'chapter-draft', output: 'visible-text',
       messages: [{ role: 'user', content }] }, context, 'drafting').task.messages[0]!.content
+    if (exportOnly) {
+      this.assertNotCancelled(context)
+      if (!sameProjectSessionContext(projectSession, projectSessionContextFromProject(useProjectStore.getState().currentProject))) {
+        throw new Error(uiText('当前项目已切换，未复制提示词。', 'The project changed; the prompt was not copied.'))
+      }
+      return [`${promptLanguageText(writingLanguage, '【系统指令】', '[System instructions]')}\n${systemRole}`,
+        `${promptLanguageText(writingLanguage, '【写作提示词】', '[Writing prompt]')}\n${withSkill(prompt)}`].join('\n\n')
+    }
     const materialDecision = { ...chapterMaterials.decision, promptHash: await hashAuthorText(withSkill(prompt)),
       ...(!this.resumeHandle ? { shortOutlinePromptHash: await hashAuthorText(withSkill(outlinePrompt)) } : {}) }
     const previousEnding = chapterMaterials.previousEnding

@@ -616,6 +616,47 @@ async function closeDialog(page, name) {
 }
 
 export const STAGE_SCENARIOS = {
+  'stage-copy-chapter-prompt': { model: false, shell: 'stage', setup: async context => {
+    await context.app.evaluate(({ ipcMain }) => {
+      const original = ipcMain._invokeHandlers.get('project:open')
+      ipcMain._invokeHandlers.set('project:open', async (event, projectPath, ...args) => {
+        const result = await original(event, projectPath, ...args)
+        if (result?.success) globalThis.__promptExportSession = {
+          projectId: result.project.id, projectPath, leaseId: result.project.sessionLease,
+        }
+        return result
+      })
+    })
+    await seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+      assert.equal((await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(), chapters: [3, 4].map(number => ({
+        chapterNumber: number, title: stageChapterTitle(number), content: STAGE_SAMPLE.drafts[number].text,
+        wordCount: countUnits(STAGE_SAMPLE.drafts[number].text),
+      })) }, path, session)).success, true)
+      assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
+    } })
+  }, run: async context => {
+    const { page, app, invoke } = context
+    const session = await app.evaluate(() => globalThis.__promptExportSession)
+    const before = await invoke(page, 'db:draft-list', 5, session.projectPath, session)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await stage.chapterButton(page, 5).click()
+    await page.getByRole('button', { name: '复制完整提示词', exact: true }).waitFor()
+    // Capture the clipboard call without changing the person's system clipboard.
+    await page.evaluate(() => { navigator.clipboard.writeText = async text => { globalThis.__exportedChapterPrompt = text } })
+    await page.getByRole('button', { name: '本次写作选项', exact: true }).click()
+    await page.getByRole('dialog', { name: '本次写作选项' }).getByLabel(/作者微操指导/).fill('只写灯塔里的声音，不解释来源。')
+    await page.getByRole('button', { name: '复制完整提示词', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: '完整写作提示词已复制' }).waitFor()
+    const prompt = await page.evaluate(() => globalThis.__exportedChapterPrompt)
+    assert.match(prompt, /【系统指令】/u)
+    assert.match(prompt, /【写作提示词】/u)
+    assert.match(prompt, /只写灯塔里的声音，不解释来源。/u)
+    assert.match(prompt, /【本章篇幅合同】/u)
+    assert.ok(!prompt.includes('{{'), '没有未渲染的模板变量')
+    assert.deepEqual(await invoke(page, 'db:draft-list', 5, session.projectPath, session), before, '复制没有创建或覆盖正文')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    return { copiedChars: prompt.length, withoutGenerationModel: true, draftsUnchanged: true }
+  } },
   'stage-open-sample': { model: false, shell: 'stage', setup: seedStageSample, run: async ({ page }) => {
     await assertSpineMatchesSample(page)
     assert.equal(await stage.tabList(page).count(), 0, '只有一个标签时标签条收起')
