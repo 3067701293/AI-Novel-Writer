@@ -1247,6 +1247,19 @@ describe('S07 durable task budget diagnostics', () => {
     expect(saved.outcome).toMatchObject({ status: 'incomplete', finishReason: 'error', receipt: { failureCode: 'GENERATION_CONTEXT_LENGTH_EXCEEDED' } })
     expect(saved.run.budgetDiagnostics![0]).toMatchObject({ runId: run.handle.runId, failureCode: 'GENERATION_CONTEXT_LENGTH_EXCEEDED', actualState: 'unknown' })
   })
+  it.each([
+    ['http://127.0.0.1:8787/codex/v1', 'CODEX_MODEL_UNAVAILABLE'],
+    ['https://api.example.test/v1', 'GENERATION_PROVIDER_FAILED'],
+  ])('records a relay model rejection from %s as %s', async (baseUrl, failureCode) => {
+    const event = { error: { type: 'relay_error', message: 'CODEX_MODEL_UNAVAILABLE' } }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`)))
+    const f = fixture()
+    f.model.baseUrl = baseUrl
+    const run = f.owner.begin(f.begin)
+    const saved = await f.owner.execute({ handle: run.handle, invocationNonce: 'relay-model-unavailable', task })
+    expect(saved.outcome).toMatchObject({ status: 'incomplete', content: '', receipt: { failureCode } })
+    expect(saved.run.budgetDiagnostics![0]).toMatchObject({ failureCode })
+  })
   // 实测 gemini-3.8-flash：输入 20、正文 60、思考 830、总量 910。调用记录的「输出」要和 OpenAI 一样含思考（#484）。
   it.each([
     ['separately-billed', 60],

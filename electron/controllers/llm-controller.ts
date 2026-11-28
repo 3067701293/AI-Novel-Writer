@@ -24,6 +24,8 @@ import {
   ModelExecutionLeaseRegistry,
 } from '../services/model-execution-lease'
 import { ModelDiscoveryService } from '../services/model-discovery-service'
+import { DEFAULT_CODEX_RELAY_URL } from '../../src/shared/codex-relay-settings'
+import { exchangeCodexRelaySettings } from '../services/codex-relay-settings'
 
 interface ActiveStream {
   controller: AbortController
@@ -316,6 +318,11 @@ export function registerLLMController() {
   })
 
   ipcMain.handle('llm:list-models', async () => loadModelConfigs())
+
+  ipcMain.handle('llm:codex-relay-settings', (_event, modelId: string | null, selection?: unknown) => {
+    const baseUrl = modelId === null ? DEFAULT_CODEX_RELAY_URL : getModelConfig(modelId)?.baseUrl
+    return baseUrl ? exchangeCodexRelaySettings(baseUrl, selection) : { ok: false, error: 'unavailable' }
+  })
 
   ipcMain.handle('llm:discover-models', async (_event, request: ModelDiscoveryRequest) => {
     try {

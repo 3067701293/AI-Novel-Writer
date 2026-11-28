@@ -3,6 +3,7 @@ import { useWorkflowTraceStore } from '../workflow-trace-store'
 import type { WorkflowRun } from '../workflow-store'
 import { relayProgressFixture } from '../../shared/__tests__/relay-progress.fixture'
 import { parseRelayProgress } from '../../shared/relay-progress'
+import { formatCodexDebugLog, formatTraceLog } from '../../components/stage/run/run-console-format'
 
 const run = (id = 'run', projectId = 'book'): WorkflowRun => ({ id, title: '生成情节大纲', projectPath: `/novels/${projectId}`,
   projectSession: { projectId, projectPath: `/novels/${projectId}`, leaseId: 'lease' }, status: 'running', type: 'architecture_generation',
@@ -65,7 +66,14 @@ describe('bounded workflow display journal', () => {
   })
 
   it('rehydrates saved snapshots as archived records without reviving a running job', async () => {
-    useWorkflowTraceStore.getState().activity(run(), '大纲', diagnostics())
+    const relay = relayProgressFixture()
+    const codex = { model: 'gpt-test', effort: 'high', effortSource: 'explicit', reroutedModel: 'gpt-alternate' } as const
+    relay.events[0].codex = codex
+    relay.codexFrames = [{ at: relay.at, sequence: 2, attempt: 1, direction: 'out', method: 'turn/start',
+      frame: { id: 5, method: 'turn/start', params: { threadId: 'thread' } } }]
+    const item = run()
+    useWorkflowTraceStore.getState().activity(item, '大纲', diagnostics(relay))
+    useWorkflowTraceStore.getState().activity(item, '大纲', diagnostics(relay))
     useWorkflowTraceStore.getState().flush()
     vi.resetModules()
     const fresh = (await import('../workflow-trace-store')).useWorkflowTraceStore
@@ -73,6 +81,9 @@ describe('bounded workflow display journal', () => {
     const trace = Object.values(fresh.getState().entries)[0]
     expect(trace.status).toBe('archived'); expect(trace.preview).toBe('候选预览')
     expect(trace.diagnostics).toBeUndefined()
+    expect(formatTraceLog(trace, zh => zh, 'zh-CN')).toContain('gpt-test · high（已指定） · Codex 改派至 gpt-alternate')
+    expect(trace.codexFrames).toHaveLength(1)
+    expect(formatCodexDebugLog(trace.codexFrames!, zh => zh)).toContain('params.effort 缺省')
   })
 })
 
@@ -80,4 +91,17 @@ it('validates the local protocol and strips tagged reasoning from a visible prev
   expect(parseRelayProgress(relayProgressFixture({ preview: '<think>private</think>成品预览' }))?.preview).toBe('成品预览')
   expect(parseRelayProgress(relayProgressFixture({ preview: 'x'.repeat(32_769) }))).toBeNull()
   expect(parseRelayProgress(relayProgressFixture({ events: [{ sequence: 3, at: Date.now(), attempt: 1, phase: 'output' }] }))).toBeNull()
+  expect(parseRelayProgress(relayProgressFixture({ codex: { model: 'test\nstack trace', effort: 'high', effortSource: 'explicit' } }))?.codex).toBeUndefined()
+})
+
+it('preserves only allowed fields in Codex request and response excerpts', () => {
+  const meta = { at: Date.now(), attempt: 1, method: 'turn/start' as const }
+  const request = { ...meta, sequence: 1, direction: 'out' as const, frame: { id: 5, method: 'turn/start' as const,
+    params: { threadId: 'thread', effort: 'high', input: ['PRIVATE_PROMPT'] }, auth: 'PRIVATE_TOKEN' } }
+  const response = { ...meta, sequence: 2, direction: 'in' as const, frame: { id: 5, error: { code: -32602, message: 'PRIVATE_ERROR' } } }
+  const progress = parseRelayProgress(relayProgressFixture({ codexFrames: [request, request, response] }))
+  expect(progress?.codexFrames?.map(record => record.frame)).toEqual([
+    { id: 5, method: 'turn/start', params: { threadId: 'thread', effort: 'high' } },
+    { id: 5, error: { code: -32602 } },
+  ])
 })

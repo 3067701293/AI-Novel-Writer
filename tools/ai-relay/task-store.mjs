@@ -142,7 +142,7 @@ export class RelayState {
     const task = this.authorized(id, token, platform)
     task.state = 'pending'; task.lease = null; task.error = reason; this.save(); return task
   }
-  complete(id, token, value, platform) {
+  complete(id, token, value, platform, evidence) {
     const task = this.get(id, platform)
     // Lost acknowledgements are retried with the same lease and exact content.
     if (task.state === 'completed') {
@@ -152,6 +152,7 @@ export class RelayState {
     this.authorized(id, token, platform)
     const content = validateResult(task, value)
     Object.assign(task, { state: 'completed', content, completedToken: token, completedAt: this.now(), lease: null, error: null })
+    if (evidence) task.evidence = evidence
     this.save(); return task
   }
   cancel(id, error = 'TASK_CANCELLED') {

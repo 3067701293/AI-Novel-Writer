@@ -283,9 +283,8 @@ export function createGenerationRunService(deps: GenerationRunServiceDependencie
                         const networkCode = diagnostics?.causeCode ?? diagnostics?.errorCode;
                         const network = Boolean(networkCode && /^(UND_ERR_|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_STREAM_PREMATURE_CLOSE)/.test(networkCode))
                             || error instanceof Error && /^(NETWORK_ERROR|ECONNRESET|ETIMEDOUT|FETCH_FAILED)$/.test(error.message);
-                        let known = 'GENERATION_PROVIDER_FAILED';
-                        if (error instanceof Error && isTerminalProviderFailure(error.message)) known = 'GENERATION_CONTEXT_LENGTH_EXCEEDED';
-                        else if (network) known = 'NETWORK_ERROR';
+                        const known = error instanceof Error && isTerminalProviderFailure(error.message) ? error.message
+                            : network ? 'NETWORK_ERROR' : 'GENERATION_PROVIDER_FAILED';
                         const failureCode = storageFailed ? 'GENERATION_STORAGE_FAILED' : timedOut ? 'ROOT_BUDGET_EXHAUSTED'
                             : streamFailed ? 'GENERATION_STREAM_INVALID' : controller.signal.aborted ? 'GENERATION_CANCELLED' : known;
                         receipt = deps.repository.settle(attemptId, null, null, failureCode, diagnostics);

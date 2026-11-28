@@ -1,3 +1,10 @@
+import { REVIEW_REVISION_OPERATIONS } from '../../src/shared/review-revision-generation'
+
+/** Review, revision, and recheck share a root but complete as separate desktop workflows. */
+export function generationRelayWorkflowId(handle: { rootActionId: string; runId: string }, operation: unknown): string {
+  return REVIEW_REVISION_OPERATIONS.some(candidate => candidate === operation) ? handle.runId : handle.rootActionId
+}
+
 /** Only the explicitly shaped local relay endpoint receives workflow metadata. */
 export function localRelayOrigin(baseUrl: string): string | null {
   try {

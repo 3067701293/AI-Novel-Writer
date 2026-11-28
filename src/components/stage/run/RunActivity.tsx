@@ -1,4 +1,4 @@
-import { relayPhaseText } from '../../../shared/relay-progress'
+import { codexExecutionText, relayPhaseText } from '../../../shared/relay-progress'
 import { chapterProgressText } from '../../../shared/workflow-progress'
 import type { WorkflowRun } from '../../../stores/workflow-store'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -50,6 +50,7 @@ export function RunActivity({ run }: { run: WorkflowRun }) {
           <div><dt>{text('最近候选输出', 'Last candidate output')}</dt><dd>{since(lastOutput)}</dd></div>
         </>}
       </dl>
+      {relay?.codex && <p className="run-note">{codexExecutionText(relay.codex, text)}</p>}
       {relay && <p className="run-note">{text(`本次请求已接收 ${relay.outputChars} 字符`, `${relay.outputChars} ${pluralEn(relay.outputChars, 'character')} received`)} · {relay.attempt > 0
         ? text(`第 ${relay.attempt} 次执行`, `Execution ${relay.attempt}`) : text('尚未开始执行', 'Not executed yet')}</p>}
       {quiet && <div className="run-quiet" role="status"><p>{text('已有一段时间未收到模型新活动。连接响应不代表生成进度；可以继续等待，或中止并保留已有结果。',

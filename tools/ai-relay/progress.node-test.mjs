@@ -20,7 +20,7 @@ const send=x=>console.log(JSON.stringify(x));const rl=createInterface({input:pro
 rl.on('line',line=>{const m=JSON.parse(line);if(!m.id)return;let result={};
 if(m.method==='account/read')result={account:{type:'chatgpt',planType:'plus'}};
 if(m.method==='model/list')result={data:[{model:'test',id:'test',isDefault:true}]};
-if(m.method==='thread/start')result={thread:{id:'thread'}};
+if(m.method==='thread/start')result={thread:{id:'thread'},model:'test',reasoningEffort:'medium'};
 if(m.method==='turn/start'){fs.appendFileSync(${JSON.stringify(count)},'start\\n');send({id:m.id,result:{turn:{id:'turn'}}});
 send({method:'item/started',params:{threadId:'thread',item:{id:'reasoning',type:'reasoning'}}});
 send({method:'item/reasoning/summaryTextDelta',params:{threadId:'thread',itemId:'reasoning',delta:'PRIVATE_REASONING_MUST_NOT_LEAK'}});
@@ -70,9 +70,20 @@ test('app-server previews arrive before a validated final; reconnect replays a c
   await fs.writeFile(f.gate, 'finish'); await pending.done
   assert.equal(pending.chunks.join(''), '{"draft":"done"}')
   assert.equal(pending.events.at(-1).phase, 'returned')
+  assert.deepEqual(pending.events.at(-1).codex, { model: 'test', effort: 'medium', effortSource: 'thread' })
+  const debug = pending.events.at(-1).codexFrames
+  assert.equal(debug.length, 4)
+  assert.deepEqual(debug.find(frame => frame.direction === 'out' && frame.method === 'thread/start').frame.params, { model: 'test' })
+  assert.deepEqual(debug.find(frame => frame.direction === 'out' && frame.method === 'turn/start').frame.params, { threadId: 'thread' })
+  const [run] = await fetch(`http://127.0.0.1:${f.relay.port}/api/codex/runs`).then(response => response.json())
+  assert.equal(run.workflowStatus, 'running')
+  assert.deepEqual(run.codex, pending.events.at(-1).codex)
+  const receipt = JSON.parse(await fs.readFile(path.join(f.root, '_done', `${run.id}.done.receipt.json`), 'utf8'))
+  assert.equal(receipt.evidence.effort, 'medium')
   await f.restart()
   const replay = await f.request(); await replay.done
   assert.equal(replay.chunks.join(''), '{"draft":"done"}')
+  assert.deepEqual(replay.events.at(-1).codexFrames, debug)
   assert.equal((await fs.readFile(f.count, 'utf8')).trim().split('\n').length, 1)
 })
 
@@ -97,6 +108,11 @@ test('connection heartbeats and quiet time never manufacture model activity or c
   const task = { id: 'task', workflowId: 'flow', purpose: 'plot-outline:chapter:3:normal', attempts: 1, createdAt: at, platform: 'codex' }
   const updates = [], lines = []
   const trace = createTaskProgress({ save() {} }, task, value => updates.push(structuredClone(value)), line => lines.push(line), { now: () => at })
+  trace.update('starting')
+  trace.update(undefined, { codexRpc: { direction: 'out', method: 'thread/start', frame: { id: 4, method: 'thread/start', params: { model: 'test' } } } })
+  assert.equal(task.progress.phase, 'starting')
+  assert.equal(task.progress.lastModelEventAt, null)
+  assert.deepEqual(task.progress.codexFrames[0].frame.params, { model: 'test' })
   trace.update('accepted', { modelEvent: true })
   const sequence = task.progress.sequence
   at += 120_000; trace.heartbeat()
@@ -105,6 +121,11 @@ test('connection heartbeats and quiet time never manufacture model activity or c
   assert.equal(task.progress.lastOutputAt, null)
   assert.equal(task.progress.phase, 'accepted')
   assert.match(lines.at(-1), /第 3 章大纲.*已用 2分00秒.*最近模型事件 120 秒前/u)
+  const codex = { model: 'test', effort: 'high', effortSource: 'explicit' }
+  trace.update('accepted', { codex })
+  trace.update(undefined, { codex: { ...codex, reroutedModel: 'alternate' } })
+  assert.equal(task.progress.phase, 'accepted')
+  assert.equal(task.progress.events.at(-1).codex.reroutedModel, 'alternate')
   trace.update('output', { modelEvent: true, preview: '<think>PRIVATE_REASONING</think>正文' })
   assert.equal(task.progress.preview, '正文')
   assert.equal(task.progress.outputChars, 2)

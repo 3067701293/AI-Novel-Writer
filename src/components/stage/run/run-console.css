@@ -34,3 +34,7 @@
 .run-timeline span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-console-preview { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0; font: inherit; font-size: 13px; line-height: 1.8; }
 .run-console-technical pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.run-console-debug { display: grid; gap: 10px; padding: 0; margin: 10px 0 0; list-style: none; }
+.run-console-debug-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+.run-console-debug-meta time { font-variant-numeric: tabular-nums; }
+.run-console-debug pre { margin: 4px 0 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius-control); background: var(--surface); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }

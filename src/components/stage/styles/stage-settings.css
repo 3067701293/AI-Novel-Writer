@@ -413,6 +413,30 @@
   box-shadow: 0 0 0 1px var(--rule);
 }
 
+.stage-codex-relay summary {
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.stage-codex-relay-body {
+  display: grid;
+  gap: var(--s-4);
+  margin-top: var(--s-4);
+}
+
+.stage-codex-relay-target,
+.stage-codex-relay-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.stage-codex-relay .stage-set-actions {
+  flex-wrap: wrap;
+}
+
 .stage-set-legacy {
   min-width: 0;
   color: var(--ink);

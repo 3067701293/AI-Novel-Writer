@@ -102,6 +102,14 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
   })
 })
 
+it('surfaces an unavailable relay model as an actionable failure in the review workflow', async () => {
+  const code = 'CODEX_MODEL_UNAVAILABLE'
+  await expect(complete(code)).rejects.toMatchObject({ code, receipt: { failureCode: code } })
+  const presentation = presentWorkflowFailure(undefined, code, 'zh-CN', false, undefined, { operation: 'refine-from-review' })
+  expect(presentation.reason).toContain('Codex 转接设置')
+  expect(presentation.reason).toContain('刷新可用模型')
+})
+
 const failedDraft = (error: string, result = ''): WorkflowRun => ({ id: '运行', title: '第 9 章 · 写稿', type: 'chapter_creation', status: 'failed',
   uiLocale: 'zh-CN', writingLanguage: 'zh-CN', projectPath: 'C:/projects/旧港', projectSession: null, chapterWordsTarget: 4000,
   currentStepIndex: 0, createdAt: '2026-10-25T00:00:00.000Z', error, errorCode: error,

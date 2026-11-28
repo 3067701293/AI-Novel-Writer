@@ -25,7 +25,7 @@ import { readMainGenerationPolicy, TaskBudgetPreflightError } from '../services/
 import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../services/generation-source-binding'
 import { LegacyVectorMigrationBlockedError } from '../services/knowledge-base-migration-error'
 import { errorStackFrames } from '../services/error-stack-frames'
-import { finishRelayWorkflow } from '../services/relay-workflow'
+import { finishRelayWorkflow, generationRelayWorkflowId } from '../services/relay-workflow'
 import { readPortableCurrentAuthority } from '../services/portable-current-authority'
 import type { MainGenerationRunHandle } from '../../src/services/generation/generation-runtime'
 import type { BlueprintRangeCommitReceipt } from '../repositories/blueprint-repository'
@@ -265,8 +265,8 @@ export function registerGenerationController(options: {
   })
   register('generation:read', 1, (owner, handle) => owner.read(handle))
   register('generation:relay-workflow-finished', 1, (owner, request) => {
-    owner.read(request.handle)
-    return finishRelayWorkflow(request.handle.rootActionId, request.status)
+    const view = owner.read(request.handle)
+    return finishRelayWorkflow(generationRelayWorkflowId(view.handle, view.operation), request.status)
   })
   register('generation:compose-visible', 4, (owner, handle, ids, hash, algorithm) => owner.composeVisible(handle, ids, hash, algorithm))
   register('generation:commit-draft', 1, (owner, request) => {

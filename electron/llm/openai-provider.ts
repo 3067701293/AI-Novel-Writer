@@ -8,8 +8,10 @@ import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { localRelayOrigin, relayWorkflowHeaders } from '../services/relay-workflow'
 import { parseRelayProgress } from '../../src/shared/relay-progress'
+import { CODEX_RELAY_PREFLIGHT_FAILURE_CODES } from '../../src/shared/generation-contract'
 
 const OPENCODE_GO_USER_AGENT = `ai-novel-writer/${appVersion}`
+const CODEX_RELAY_FAILURES = new Set<string>(CODEX_RELAY_PREFLIGHT_FAILURE_CODES)
 
 function isOpencodeGoBaseUrl(baseUrl: string): boolean {
   try {
@@ -219,6 +221,8 @@ export class OpenAIProvider implements ILLMProvider {
       let sawDone = false
       let finishReason: LLMFinishReason = 'unknown'
       let fatalError: string | null = null
+      let relayFailure: string | undefined
+      const relayOrigin = localRelayOrigin(model.baseUrl)
 
       const processEvent = (data: string) => {
         if (fatalError || sawDone) return
@@ -242,11 +246,15 @@ export class OpenAIProvider implements ILLMProvider {
           return
         }
         const payload = parsed as Record<string, unknown>
-        if (localRelayOrigin(model.baseUrl) && payload.shutong_progress) {
+        if (relayOrigin && payload.shutong_progress) {
           const progress = parseRelayProgress(payload.shutong_progress)
           if (progress && progress.workflowId === (opts.conversationId ?? null)) transport.relay(progress)
         }
         if (Object.hasOwn(payload, 'error')) {
+          if (relayOrigin && payload.error && typeof payload.error === 'object') {
+            const { message, type } = payload.error as Record<string, unknown>
+            if (type === 'relay_error' && typeof message === 'string' && CODEX_RELAY_FAILURES.has(message)) relayFailure = message
+          }
           fatalError = 'LLM_STREAM_PROVIDER_ERROR'
           return
         }
@@ -397,9 +405,9 @@ export class OpenAIProvider implements ILLMProvider {
       }
 
       if (fatalError) {
-        transport.errorCode(fatalError === 'LLM_STREAM_PROVIDER_ERROR' ? 'PROVIDER_STREAM_ERROR' : 'STREAM_INVALID')
-        protocolError = fatalError
-        throw new Error(fatalError)
+        transport.errorCode(relayFailure ?? (fatalError === 'LLM_STREAM_PROVIDER_ERROR' ? 'PROVIDER_STREAM_ERROR' : 'STREAM_INVALID'))
+        protocolError = relayFailure ?? fatalError
+        throw new Error(protocolError)
       }
 
       if (!sawDone) {

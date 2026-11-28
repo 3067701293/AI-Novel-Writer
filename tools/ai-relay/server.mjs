@@ -8,7 +8,10 @@ import { RelayState, lockRelay, platformPattern } from './task-store.mjs'
 import { startProcess } from './process-runner.mjs'
 import { runCodex } from './codex-app-server.mjs'
 import { PANEL_HTML } from './panel.mjs'
-import { createTaskProgress } from './progress.mjs'
+import { createTaskProgress, purposeLabel } from './progress.mjs'
+import { codexSettings } from './codex-settings.mjs'
+
+const CODEX_PREFLIGHT_FAILURES = new Set(['CODEX_MODEL_UNAVAILABLE', 'CODEX_EFFORT_UNAVAILABLE', 'CHATGPT_LOGIN_REQUIRED'])
 
 const json = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(data)) }
 async function body(req) {
@@ -67,8 +70,7 @@ export async function createRelay({ inbox, configPath, port = 8787, host = '127.
     if (state.get(id).state === 'completed') return state.summary(state.complete(id, token, content, platform))
     state.authorized(id, token, platform)
     traceFor(state.get(id)).update('validating')
-    const task = state.complete(id, token, content, platform)
-    if (evidence) { task.evidence = evidence; state.save() }
+    const task = state.complete(id, token, content, platform, evidence)
     traceFor(task).update('returned', { preview: task.content })
     await archive(task).catch(e => log(`历史副本写入失败，结果已保存到状态文件：${e.message}`))
     deliver(task)
@@ -115,6 +117,14 @@ export async function createRelay({ inbox, configPath, port = 8787, host = '127.
         trace.update(stopping ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed')
         const current = state.get(task.id)
         if (current.lease?.token === token) {
+          const code = e.message.split(':', 1)[0]
+          if (config.mode === 'app-server' && CODEX_PREFLIGHT_FAILURES.has(code)) {
+            state.cancel(task.id, code)
+            deliver(current)
+            await archive(current).catch(error => log(error.message))
+            log(`! ${task.id} · ${code}`)
+            return
+          }
           state.release(task.id, token, undefined, e.message)
           const dir = path.join(inbox, task.platform); await fs.mkdir(dir, { recursive: true })
           await fs.writeFile(path.join(dir, `${task.id}.cli-error.txt`), e.message)
@@ -164,11 +174,35 @@ export async function createRelay({ inbox, configPath, port = 8787, host = '127.
     const url = new URL(req.url, `http://${host}:${port}`)
     try {
       if (stopping) return json(res, 503, { error: 'RELAY_STOPPING' })
-      if (req.headers.origin && req.headers.origin !== `http://${host}:${server.address().port}`) return json(res, 403, { error: 'ORIGIN_REFUSED' })
+      const relayPort = server.address().port
+      const trustedHosts = [host, ...(host === '127.0.0.1' ? ['localhost'] : [])].map(name => new URL(`http://${name}:${relayPort}`).host)
+      const trustedHost = trustedHosts.includes(req.headers.host)
+      if (req.headers.origin && (!trustedHost || req.headers.origin !== `http://${req.headers.host}`)) return json(res, 403, { error: 'ORIGIN_REFUSED' })
       const platform = url.searchParams.get('platform') || undefined, workflowId = url.searchParams.get('workflow_id') || undefined
       const taskRoute = /^\/api\/tasks\/([\w-]+)(?:\/(claim|result|renew|release))?$/u.exec(url.pathname)
       const workflowRoute = /^\/api\/workflows\/([\w:.-]+)(?:\/(finish))?$/u.exec(url.pathname)
-      if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(PANEL_HTML) }
+      if (req.method === 'GET' && url.pathname === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(PANEL_HTML) }
+      if (url.pathname === '/api/codex/settings') {
+        if (!trustedHost) return json(res, 403, { error: 'ORIGIN_REFUSED' })
+        if (req.method === 'GET') return json(res, 200, await codexSettings(configPath))
+        if (req.method === 'PUT') {
+          if (!req.headers.origin || !req.headers['content-type']?.startsWith('application/json')) return json(res, 403, { error: 'ORIGIN_REFUSED' })
+          const selection = await body(req)
+          const settings = await codexSettings(configPath, selection)
+          return settings.mode === 'app-server' ? json(res, 200, settings) : json(res, 409, { error: 'CODEX_NOT_AUTOMATIC' })
+        }
+      }
+      if (req.method === 'GET' && url.pathname === '/api/codex/runs') {
+        if (!trustedHost) return json(res, 403, { error: 'ORIGIN_REFUSED' })
+        const tasks = state.list('codex', undefined, true).reverse().slice(0, 12)
+        return json(res, 200, tasks.map(task => {
+          const transport = task.state === 'completed' ? task.evidence?.transport ?? 'manual' : undefined
+          const codex = transport ? (transport === 'codex-app-server' ? task.evidence : undefined) : task.progress?.codex
+          return { id: task.id, purpose: purposeLabel(task.purpose), state: task.state, phase: task.progress?.phase,
+            at: task.completedAt ?? task.createdAt, transport, workflowStatus: state.workflows.get(task.workflowId)?.status,
+            codex: codex && { model: codex.model, effort: codex.effort, effortSource: codex.effortSource, reroutedModel: codex.reroutedModel } }
+        }))
+      }
       if (req.method === 'GET' && url.pathname === '/api/tasks') return json(res, 200, state.list(platform, workflowId).map(t => state.summary(t)))
       if (req.method === 'GET' && url.pathname === '/api/workflows') return json(res, 200, [...state.workflows.values()].filter(w => !platform || state.list(platform, w.id, true).length))
       if (req.method === 'GET' && workflowRoute) {

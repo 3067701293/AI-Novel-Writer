@@ -14,8 +14,10 @@ describe('local relay display channel', () => {
     const diagnostics: GenerationTransportDiagnostics[] = []
     const chunks: string[] = [], onDone = vi.fn(), onError = vi.fn()
     const encoder = new TextEncoder()
+    const progress = relayProgressFixture({ codexFrames: [{ at: Date.now(), sequence: 2, attempt: 1,
+      direction: 'out', method: 'turn/start', frame: { id: 5, method: 'turn/start', params: { threadId: 'test-thread', effort: 'high' } } }] })
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(new ReadableStream<Uint8Array>({ async start(controller) {
-      controller.enqueue(encoder.encode(frame({ shutong_progress: relayProgressFixture() })))
+      controller.enqueue(encoder.encode(frame({ shutong_progress: progress })))
       await gate
       controller.enqueue(encoder.encode(frame({ choices: [{ delta: { content: '正式候选全文' }, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n'))
       controller.close()
@@ -27,6 +29,7 @@ describe('local relay display channel', () => {
       onDiagnostics: value => diagnostics.push(value),
     })
     await vi.waitFor(() => expect(diagnostics.at(-1)?.relay?.preview).toBe('候选预览'))
+    expect(diagnostics.at(-1)?.relay?.codexFrames).toEqual(progress.codexFrames)
     expect(chunks).toEqual([])
     expect(onDone).not.toHaveBeenCalled()
     expect(fetch.mock.calls[0]?.[1]).toMatchObject({ headers: { 'x-shutong-workflow-id': 'workflow-root', 'x-shutong-purpose': 'plot-outline:chapter:5:normal' } })
@@ -57,5 +60,17 @@ describe('local relay display channel', () => {
       signal: new AbortController().signal, visibleOnly: true, onDone, onError, onChunk, onDiagnostics: value => diagnostics.push(value) })
     expect(onDone).not.toHaveBeenCalled(); expect(onChunk).not.toHaveBeenCalled(); expect(onError).toHaveBeenCalled()
     expect(diagnostics.at(-1)?.relay?.preview).toBe('候选预览')
+  })
+
+  it('keeps the reason when the local relay rejects an unavailable model', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(frame({ error: { message: 'CODEX_MODEL_UNAVAILABLE', type: 'relay_error' } }))))
+    const onDone = vi.fn(), diagnostics: GenerationTransportDiagnostics[] = []
+    await new OpenAIProvider().generateStream(model, [], {
+      temperature: undefined, maxTokens: 1000, conversationId: 'workflow-root',
+      signal: new AbortController().signal, onChunk: vi.fn(), onDone, onError: vi.fn(),
+      onDiagnostics: value => diagnostics.push(value),
+    })
+    expect(onDone).not.toHaveBeenCalled()
+    expect(diagnostics.at(-1)).toMatchObject({ endReason: 'failed', errorCode: 'CODEX_MODEL_UNAVAILABLE' })
   })
 })

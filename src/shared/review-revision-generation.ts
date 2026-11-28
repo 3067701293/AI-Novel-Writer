@@ -12,7 +12,8 @@ import type { ReviewCycleRecheckContext } from './review-cycle'
 import { renderHumanConfirmedReviewBrief } from './human-confirmed-review'
 import { writingLanguageText } from './writing-language'
 
-export type ReviewRevisionOperation = 'review-chapter' | 'refine-draft' | 'refine-from-review'
+export const REVIEW_REVISION_OPERATIONS = ['review-chapter', 'refine-draft', 'refine-from-review'] as const
+export type ReviewRevisionOperation = typeof REVIEW_REVISION_OPERATIONS[number]
 /** Asserts the author's selected version; prose and all stored facts are loaded by main. */
 export interface PrepareReviewRevisionRequest {
   operation: ReviewRevisionOperation

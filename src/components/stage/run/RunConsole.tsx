@@ -11,11 +11,12 @@ import { ACTIVE_RUN_STATUSES } from '../../run/run-output'
 import { Button } from '../../ui/Button'
 import { toast } from '../../ui/Toast'
 import { RunActivity } from './RunActivity'
-import { formatTraceLog, traceEventMessage as message, traceTime as time } from './run-console-format'
+import { codexDebugLabel, formatCodexDebugLog, formatTraceLog, traceEventMessage as message, traceTime as time } from './run-console-format'
 
-type ConsoleTab = 'flow' | 'output' | 'log'
+type ConsoleTab = 'flow' | 'output' | 'log' | 'debug'
 const TABS: { id: ConsoleTab; label: [string, string] }[] = [
   { id: 'flow', label: ['流程', 'Flow'] }, { id: 'output', label: ['实时输出', 'Live output'] }, { id: 'log', label: ['日志', 'Log'] },
+  { id: 'debug', label: ['请求调试', 'Request debug'] },
 ]
 const close = () => useStageStore.setState({ runConsole: null })
 /** A resizable application panel, with no shell or command execution surface. */
@@ -31,6 +32,7 @@ export default function RunConsole() {
   const [tab, setTab] = useState<ConsoleTab>('flow')
   const [height, setHeight] = useState(330)
   const [filter, setFilter] = useState('')
+  const [debugFilter, setDebugFilter] = useState('')
   const [follow, setFollow] = useState(true)
   const [copied, setCopied] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -54,25 +56,31 @@ export default function RunConsole() {
   }, [run, trace])
   useEffect(() => {
     if (follow && output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [preview, trace?.events.length, follow, tab])
+  }, [preview, trace?.events.length, trace?.codexFrames, follow, tab])
   if (!project || !selected || selected.projectKey !== project.path) return null
   const live = run && ACTIVE_RUN_STATUSES.has(run.status)
   const canStop = live && run.status !== 'cancelling' && sameProjectSessionContext(run.projectSession, projectSessionContextFromProject(project))
   const events = trace?.events.filter(event => tab === 'log' || event.kind !== 'log').sort((a, b) => a.at - b.at) ?? []
-  const rows = filter.trim() ? events.filter(event => message(event, text).toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())) : events
-  const transcript = trace ? formatTraceLog(trace, text, locale) : ''
+  const search = tab === 'debug' ? debugFilter : filter
+  const query = search.trim().toLocaleLowerCase()
+  const rows = query ? events.filter(event => message(event, text).toLocaleLowerCase().includes(query)) : events
+  const debugRecords = tab === 'debug' ? trace?.codexFrames ?? [] : []
+  const debugRows = query ? debugRecords.filter(record => `${codexDebugLabel(record, text)} ${JSON.stringify(record.frame)}`.toLocaleLowerCase().includes(query)) : debugRecords
+  const transcript = tab === 'debug' ? formatCodexDebugLog(debugRows, text) : trace ? formatTraceLog(trace, text, locale) : ''
+  const copyText = tab === 'output' ? preview : transcript
   const copy = async () => {
-    try { await navigator.clipboard.writeText(tab === 'output' ? preview : transcript); setCopied(true) }
+    try { await navigator.clipboard.writeText(copyText); setCopied(true) }
     catch { toast.error(text('复制失败，请选中文字后复制。', 'Could not copy. Select the text and copy it manually.')) }
   }
   const exportLog = async () => {
-    if (!trace) return
+    if (!transcript) return
     const frozen = transcript
     setExporting(true)
     try {
       const grant = await ipc.invoke('dialog:select-export-directory')
       if (!grant) return
-      const result = await ipc.invoke('fs:grant-write-file', grant.grantId, `shutong-run-${Date.now()}.txt`, frozen)
+      const filename = `${tab === 'debug' ? 'shutong-codex-debug' : 'shutong-run'}-${Date.now()}.txt`
+      const result = await ipc.invoke('fs:grant-write-file', grant.grantId, filename, frozen)
       if (!result.success) throw new Error('RUN_LOG_EXPORT_FAILED')
       toast.success(text('运行日志已导出。', 'Run log exported.'))
     } catch { toast.error(text('运行日志导出失败，请重试。', 'Could not export the run log. Please try again.')) }
@@ -102,10 +110,12 @@ export default function RunConsole() {
           {TABS.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id}
             onClick={() => { setTab(item.id); setCopied(false) }}>{text(...item.label)}</button>)}
         </div>
-        <input className="pi-input" aria-label={text('筛选运行日志', 'Filter run log')} placeholder={text('筛选记录', 'Filter records')} value={filter} onChange={event => setFilter(event.target.value)} />
+        <input className="pi-input" aria-label={text('筛选运行日志', 'Filter run log')} placeholder={text('筛选记录', 'Filter records')} value={search}
+          onChange={event => (tab === 'debug' ? setDebugFilter : setFilter)(event.target.value)} />
         <label className="run-console-follow"><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} />{text('跟随最新', 'Follow latest')}</label>
-        <Button variant="text" size="sm" disabled={!transcript && !preview} onClick={() => void copy()}><Copy size={13} aria-hidden />{copied ? text('已复制', 'Copied') : text('复制', 'Copy')}</Button>
-        <Button variant="text" size="sm" disabled={!trace || exporting} onClick={() => void exportLog()}><Download size={13} aria-hidden />{text('导出日志', 'Export log')}</Button>
+        <Button variant="text" size="sm" disabled={!copyText} onClick={() => void copy()}><Copy size={13} aria-hidden />{copied ? text('已复制', 'Copied') : text('复制', 'Copy')}</Button>
+        <Button variant="text" size="sm" disabled={!transcript || exporting} onClick={() => void exportLog()}><Download size={13} aria-hidden />
+          {tab === 'debug' ? text('导出调试日志', 'Export debug log') : text('导出日志', 'Export log')}</Button>
       </div>
       {persistenceError && <p className="run-quiet">{text('本地日志存储暂不可用，本次记录仍保留在内存中，可复制或导出。', 'Local log storage is unavailable. This session remains in memory and can be copied or exported.')}</p>}
       {!run && trace && <p className="run-note run-console-archive">{text('这是保存的运行快照，不能据此确认任务仍在运行。请从运行侧页检查候选与恢复入口。', 'This is a saved snapshot, not confirmation that work is still running. Check the run sheet for candidates and recovery actions.')}</p>}
@@ -117,6 +127,17 @@ export default function RunConsole() {
             : text('本步骤输出 · 正式保存状态请查看流程记录', 'Step output · check the flow for formal save status')}</p>
           {trace?.previewTruncated && <p className="run-note">{text('预览仅显示前 32,768 字符，完整输出仍由原有流程校验。', 'Preview shows the first 32,768 characters; the full output is validated by the existing workflow.')}</p>}
           <pre className="run-console-preview">{preview || text('尚未收到候选正文。可在「流程」里查看连接与模型活动。', 'No candidate text yet. Check Flow for connection and model activity.')}</pre>
+        </> : tab === 'debug' ? <>
+          <p className="run-note">{text('转发站与 Codex app-server 交换的 JSON-RPC 摘录。仅保留模型、推理强度和请求关联字段。',
+            'JSON-RPC excerpts exchanged between the relay and Codex app-server. Only model, reasoning effort, and correlation fields are kept.')}</p>
+          <ol className="run-console-debug">{debugRows.map(record => <li key={`${record.taskId}:${record.sequence}`}>
+            <div className="run-console-debug-meta"><time dateTime={new Date(record.at).toISOString()}>{time(record.at, locale)}.{String(record.at % 1000).padStart(3, '0')}</time>
+              <span>{codexDebugLabel(record, text)}</span></div>
+            <pre>{JSON.stringify(record.frame, null, 2)}</pre>
+          </li>)}</ol>
+          {!debugRows.length && <p className="run-note">{query ? text('没有匹配的记录。', 'No matching records.')
+            : text('本次运行暂无请求帧。新版转发站处理新的 Codex 自动转接请求时会显示在这里。',
+              'No request frames for this run yet. New automatic Codex requests appear here when handled by the updated relay.')}</p>}
         </> : <>
           <ol className="run-timeline">{rows.map(event => <li key={event.id} data-kind={event.kind}>
             <time dateTime={new Date(event.at).toISOString()}>{time(event.at, locale)}</time><span>{message(event, text)}</span>
@@ -124,7 +145,8 @@ export default function RunConsole() {
           {!rows.length && <p className="run-note">{filter ? text('没有匹配的记录。', 'No matching records.') : text('等待运行事件。已有步骤日志可在「诊断」里查看。', 'Waiting for run events. Existing step logs are available in Diagnostics.')}</p>}
           {tab === 'log' && trace?.diagnostics?.relay && <details className="run-console-technical"><summary>{text('请求标识与技术状态', 'Request identifiers and technical state')}</summary>
             <pre>{JSON.stringify({ taskId: trace.diagnostics.relay.taskId, workflowId: trace.diagnostics.relay.workflowId,
-              attempt: trace.diagnostics.relay.attempt, sequence: trace.diagnostics.relay.sequence, phase: trace.diagnostics.relay.phase }, null, 2)}</pre>
+              attempt: trace.diagnostics.relay.attempt, sequence: trace.diagnostics.relay.sequence, phase: trace.diagnostics.relay.phase,
+              errorCode: trace.diagnostics.errorCode }, null, 2)}</pre>
           </details>}
         </>}
       </div>

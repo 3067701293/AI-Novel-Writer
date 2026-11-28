@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { finishRelayWorkflow, localRelayOrigin, relayWorkflowHeaders } from '../relay-workflow'
+import { finishRelayWorkflow, generationRelayWorkflowId, localRelayOrigin, relayWorkflowHeaders } from '../relay-workflow'
 
 afterEach(() => vi.unstubAllGlobals())
 it('sends metadata only to explicitly shaped loopback relay URLs', () => {
@@ -30,4 +30,19 @@ it('retains undelivered receipts for retry without changing the saved author res
   expect(await finishRelayWorkflow('retry', 'failed')).toEqual({ delivered: false })
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}')))
   expect(await finishRelayWorkflow('retry', 'failed')).toEqual({ delivered: true })
+})
+
+it('keeps review, revision, and recheck independently finishable across one generation root', async () => {
+  const fetch = vi.fn<(url: string) => Promise<Response>>(async () => new Response('{}'))
+  vi.stubGlobal('fetch', fetch)
+  const baseUrl = 'http://127.0.0.1:8787/codex/v1'
+  for (const [operation, runId] of [['review-chapter', 'review'], ['refine-from-review', 'revision'], ['review-chapter', 'recheck']]) {
+    const id = generationRelayWorkflowId({ rootActionId: 'shared-root', runId }, operation)
+    expect(relayWorkflowHeaders(baseUrl, id, operation)['x-shutong-workflow-id']).toBe(runId)
+    expect(await finishRelayWorkflow(id, 'completed')).toEqual({ delivered: true })
+  }
+  expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/api/workflows/review/finish', '/api/workflows/revision/finish', '/api/workflows/recheck/finish',
+  ])
+  expect(generationRelayWorkflowId({ rootActionId: 'shared-root', runId: 'draft' }, 'draft-chapter')).toBe('shared-root')
 })

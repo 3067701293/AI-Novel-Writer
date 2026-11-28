@@ -135,6 +135,35 @@ describe('设置页', () => {
     expect(mark('检索模型')).toBe('必需')
   })
 
+  it('在 AI 模型页直接管理 Codex 转接，并提示旧版转发站需要重启', async () => {
+    const codex = { ...MODEL, id: 'codex', name: 'Codex 转发', modelName: 'codex-relay', baseUrl: 'http://127.0.0.1:18787/codex/v1' }
+    useLLMStore.setState({ models: [MODEL, codex] })
+    const models = [
+      { id: 'base', model: 'base', displayName: 'Base', isDefault: true, efforts: ['medium'] },
+      { id: 'pro', model: 'pro', displayName: 'Pro', isDefault: false, efforts: ['high'] },
+    ]
+    let upgraded = false
+    const invoke = vi.fn(async (channel, _id, selection) => channel !== 'llm:codex-relay-settings' ? undefined
+      : upgraded ? { ok: true, settings: { mode: 'app-server', model: null, effort: null, ...selection, models } }
+        : { ok: false, error: 'outdated' })
+    win.aiNovelAPI!.invoke = invoke
+    await mount()
+    const settings = host!.querySelector('.stage-codex-relay')!
+    await click(settings.querySelector('summary')!)
+    await vi.waitFor(() => expect(settings.querySelector('[role="alert"]')?.textContent).toContain('请重启转发站后刷新'))
+    expect(invoke).toHaveBeenCalledWith('llm:codex-relay-settings', 'codex', undefined)
+    upgraded = true
+    await click(byName('刷新可用模型'))
+    const [model, effort] = settings.querySelectorAll('select')
+    expect([...effort.options].map(option => option.value)).toEqual(['', 'medium'])
+    await act(async () => { model.value = 'pro'; model.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect([...effort.options].map(option => option.value)).toEqual(['', 'high'])
+    await act(async () => { effort.value = 'high'; effort.dispatchEvent(new Event('change', { bubbles: true })) })
+    await click(byName('保存转接设置'))
+    expect(invoke).toHaveBeenCalledWith('llm:codex-relay-settings', 'codex', { model: 'pro', effort: 'high' })
+    expect(settings.textContent).toContain('转接设置已保存')
+  })
+
   it('检索模型页带当前作品的检索索引检查与重建', async () => {
     useLayoutStore.setState({ settingsSection: 'embedding' })
     await mount()

@@ -28,6 +28,7 @@ import type {
 import type { EmbeddingOptions } from './embedding-options'
 import type { ModelCapabilities } from './provider-presets'
 import type { ModelProviderResourceId } from './model-provider-resources'
+import type { CodexRelaySelection, CodexRelaySettingsResult } from './codex-relay-settings'
 import type { WritingLanguage } from './writing-language'
 import type { DraftStatus } from './draft-status'
 import type { ReviewCycleProjection } from './review-cycle'
@@ -566,6 +567,10 @@ export interface LLMChannels {
   'llm:list-models': {
     args: []
     return: ModelProfile[]
+  }
+  'llm:codex-relay-settings': {
+    args: [modelId: string | null, selection?: CodexRelaySelection]
+    return: CodexRelaySettingsResult
   }
   'llm:discover-models': {
     /** Discovery uses the current settings form without persisting it first. */

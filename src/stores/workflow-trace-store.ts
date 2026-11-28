@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { GenerationTransportDiagnostics } from '../shared/generation-contract'
-import type { RelayPhase } from '../shared/relay-progress'
-import { RELAY_PHASES } from '../shared/relay-progress'
+import { RELAY_PHASES, parseCodexExecution, parseCodexRpcRecord, type CodexExecution, type CodexRpcRecord, type RelayPhase } from '../shared/relay-progress'
 import { randomUUID } from '../utils/id'
 import type { ChapterWorkProgress } from '../shared/workflow-progress'
 import type { WorkflowRun, WorkflowStatus } from './workflow-store'
@@ -14,7 +13,10 @@ export interface WorkflowTraceEvent {
   phase?: RelayPhase
   purpose?: string
   attempt?: number
+  codex?: CodexExecution
 }
+export type WorkflowCodexRpc = CodexRpcRecord & { taskId: string; purpose: string }
+
 export interface WorkflowTrace {
   runId: string
   projectId: string
@@ -26,6 +28,7 @@ export interface WorkflowTrace {
   stepName: string
   events: WorkflowTraceEvent[]
   relaySequences: Record<string, number>
+  codexFrames?: WorkflowCodexRpc[]
   diagnostics?: GenerationTransportDiagnostics
   workProgress?: ChapterWorkProgress
   preview: string
@@ -35,6 +38,7 @@ export interface WorkflowTrace {
 }
 const STORAGE_KEY = 'shutong-workflow-traces-v1'
 const LIMIT = 12
+const CODEX_FRAME_LIMIT = 96
 let hydrated = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 const traceKey = (projectId: string, runId: string) => `${projectId}:${runId}`
@@ -73,6 +77,16 @@ function append(trace: WorkflowTrace, event: Omit<WorkflowTraceEvent, 'id'>): vo
   trace.events = [...trace.events, { ...event, id: randomUUID() }].slice(-240)
 }
 
+function restoreCodexFrames(value: unknown): WorkflowCodexRpc[] | undefined {
+  if (!Array.isArray(value)) return
+  return value.slice(-CODEX_FRAME_LIMIT).flatMap(raw => {
+    const record = parseCodexRpcRecord(raw)
+    if (!record || typeof raw.taskId !== 'string' || !/^[\w-]{1,100}$/u.test(raw.taskId)
+      || typeof raw.purpose !== 'string' || !/^[\w:.-]{0,160}$/u.test(raw.purpose)) return []
+    return [{ ...record, taskId: raw.taskId, purpose: raw.purpose }]
+  })
+}
+
 /** A bounded local display journal. It never restores an active task or writes novel facts. */
 export const useWorkflowTraceStore = create<{
   entries: Record<string, WorkflowTrace>
@@ -102,6 +116,7 @@ export const useWorkflowTraceStore = create<{
           || typeof trace.title !== 'string' || !Number.isFinite(trace.createdAt) || !Number.isFinite(trace.updatedAt)
           || !Array.isArray(trace.events) || !trace.relaySequences || typeof trace.relaySequences !== 'object') continue
         entries[traceKey(trace.projectId, trace.runId)] = { ...trace, status: 'archived', diagnostics: undefined,
+          codexFrames: restoreCodexFrames(trace.codexFrames),
           preview: typeof trace.preview === 'string' ? trace.preview.slice(0, 32_768) : '',
           previewTruncated: Boolean(trace.previewTruncated),
           events: trace.events.filter(event => event && typeof event.id === 'string' && Number.isFinite(event.at)
@@ -109,7 +124,8 @@ export const useWorkflowTraceStore = create<{
             && (event.message === undefined || typeof event.message === 'string')
             && (event.purpose === undefined || typeof event.purpose === 'string')
             && (event.phase === undefined || RELAY_PHASES.includes(event.phase)))
-            .map(event => ({ ...event, message: event.message?.slice(0, 600), purpose: event.purpose?.slice(0, 160) })).slice(-240) }
+            .map(event => ({ ...event, message: event.message?.slice(0, 600), purpose: event.purpose?.slice(0, 160),
+              codex: parseCodexExecution(event.codex) })).slice(-240) }
       }
       set(state => ({ entries: cap({ ...entries, ...state.entries }) }))
     } catch { set({ persistenceError: true }) }
@@ -137,8 +153,11 @@ export const useWorkflowTraceStore = create<{
       if (relay) {
         const seen = trace.relaySequences[relay.taskId] ?? 0
         for (const event of relay.events) if (event.sequence > seen) append(trace, {
-          at: event.at, kind: 'relay', phase: event.phase, purpose: relay.purpose, attempt: event.attempt,
+          at: event.at, kind: 'relay', phase: event.phase, purpose: relay.purpose, attempt: event.attempt, codex: event.codex,
         })
+        const frames = relay.codexFrames?.filter(frame => frame.sequence > seen)
+        if (frames?.length) trace.codexFrames = [...(trace.codexFrames ?? []),
+          ...frames.map(frame => ({ ...frame, taskId: relay.taskId, purpose: relay.purpose }))].slice(-CODEX_FRAME_LIMIT)
         trace.relaySequences[relay.taskId] = Math.max(seen, relay.sequence)
         trace.preview = relay.preview; trace.previewPending = true; trace.previewTruncated = relay.previewTruncated
       } else if (!diagnostics || diagnostics.startedAt !== previous.diagnostics?.startedAt) {

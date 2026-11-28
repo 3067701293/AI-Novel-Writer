@@ -104,6 +104,26 @@ describe('运行控制台', () => {
     expect(exported[3]).toMatch(/\[\d{2}:\d{2}:\d{2}\]/u)
   })
 
+  it('shows the actual outgoing fields in Request debug and copies the filtered JSON-RPC excerpts', async () => {
+    const at = Date.now(), relay = relayProgressFixture({ sequence: 5, codexFrames: [
+      { at, sequence: 3, attempt: 1, direction: 'out', method: 'thread/start',
+        frame: { id: 4, method: 'thread/start', params: { model: 'test-model' } } },
+      { at, sequence: 4, attempt: 1, direction: 'out', method: 'turn/start',
+        frame: { id: 5, method: 'turn/start', params: { threadId: 'thread', effort: 'high' } } },
+      { at, sequence: 5, attempt: 2, direction: 'out', method: 'turn/start',
+        frame: { id: 5, method: 'turn/start', params: { threadId: 'thread-two' } } },
+    ] })
+    await act(async () => useWorkflowTraceStore.getState().activity(run, '情节大纲', { ...run.steps[0].generationActivity!.diagnostics!, relay }))
+    await clickTab('请求调试')
+    expect(host.querySelector('.run-console-debug')?.textContent).toContain('params.effort 缺省')
+    expect(host.querySelector('.run-console-debug')?.textContent).toContain('"model": "test-model"')
+    await userEvent.fill(consoleRegion().getByRole('textbox', { name: '筛选运行日志' }), 'high')
+    expect(host.querySelectorAll('.run-console-debug li')).toHaveLength(1)
+    await userEvent.click(consoleRegion().getByRole('button', { name: '复制', exact: true }))
+    expect(copy).toHaveBeenCalledWith(expect.stringContaining('"effort": "high"'))
+    expect(copy.mock.calls.at(-1)?.[0]).not.toContain('test-model')
+  })
+
   it('only stops the current session and never exposes another project record', async () => {
     await userEvent.click(consoleRegion().getByRole('button', { name: '中止并保留已有结果' }))
     expect(cancel).toHaveBeenCalledExactlyOnceWith(run.id)

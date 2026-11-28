@@ -12,6 +12,7 @@ import { createRelay } from './server.mjs'
 import { startProcess } from './process-runner.mjs'
 import { installMcp } from './install.mjs'
 import { runCodex } from './codex-app-server.mjs'
+import { codexSettings } from './codex-settings.mjs'
 
 async function directory(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shutong-relay-'))
@@ -162,6 +163,27 @@ test('CLI errors and malformed structured output return to manual without comple
   assert.equal((await result).choices[0].message.content, '{"fixed":true}')
 })
 
+test('Codex model selection failures terminate the request before model dispatch', { skip: process.platform === 'win32' }, async t => {
+  const root = await directory(t), command = path.join(root, 'mock-app-server.mjs')
+  await fs.writeFile(command, `#!/usr/bin/env node
+    import { createInterface } from 'node:readline';
+    createInterface({ input: process.stdin }).on('line', line => {
+      const { id, method } = JSON.parse(line);
+      if (!id) return;
+      if (method === 'thread/start' || method === 'turn/start') process.exit(9);
+      const result = method === 'account/read' ? { account: { type: 'chatgpt' } }
+        : method === 'model/list' ? { data: [{ id: 'available', model: 'available', isDefault: true }] } : {};
+      console.log(JSON.stringify({ id, result }));
+    });`, { mode: 0o755 })
+  const s = await server(t, { codex: { mode: 'app-server', command, model: 'missing' } }, { taskTimeoutMs: 15_000 })
+  const result = await s.complete('审稿', { stream: false })
+  assert.deepEqual(result.error, { type: 'relay_error', message: 'CODEX_MODEL_UNAVAILABLE' })
+  const [task] = [...s.state.tasks.values()]
+  assert.equal(task.state, 'failed')
+  assert.deepEqual(task.progress.codexFrames, [])
+  assert.equal(s.state.workflows.get(task.workflowId).status, 'interrupted')
+})
+
 test('a stopped HTTP server replays completed output and reclaims interrupted work only after app reconnects', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shutong-relay-restart-'))
   const configPath = path.join(root, 'config.json')
@@ -232,6 +254,72 @@ test('app-server requires a completed turn, rejects API-key accounts and does no
     if (failure === 'success') assert.equal((await result).content, 'partial')
     else await assert.rejects(result, failure === 'account' ? /CHATGPT_LOGIN_REQUIRED/ : failure === 'failed' ? /TURN_failed/ : /EOF_BEFORE_COMPLETION/)
   }
+})
+
+test('Codex settings use account capabilities and trace the requested, inherited and rerouted execution', { skip: process.platform === 'win32' }, async t => {
+  const root = await directory(t), script = path.join(root, 'fake-codex.mjs'), configPath = path.join(root, 'config.json')
+  const requests = path.join(root, 'requests.jsonl')
+  await fs.writeFile(script, `#!/usr/bin/env node
+    import fs from 'node:fs'; import { createInterface } from 'node:readline';
+    const send = value => console.log(JSON.stringify(value));
+    createInterface({ input: process.stdin }).on('line', line => {
+      const message = JSON.parse(line);
+      const { id, method, params } = message;
+      if (!id) return;
+      let result = {};
+      if (method === 'account/read') result = { account: { type: 'chatgpt', planType: 'plus' } };
+      if (method === 'model/list') result = params.cursor
+        ? { data: [{ id: 'pro', model: 'pro-model', supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] }
+        : { data: [{ id: 'base', model: 'base-model', isDefault: true, defaultReasoningEffort: 'low',
+            supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }], nextCursor: 'next' };
+      if (method === 'thread/start' || method === 'turn/start') fs.appendFileSync(${JSON.stringify(requests)}, line + '\\n');
+      if (method === 'thread/start') result = { thread: { id: 'thread', messages: ['PRIVATE_THREAD'] }, model: params.model, reasoningEffort: 'medium' };
+      if (method === 'turn/start') {
+        send({ id, result: { turn: { id: 'turn' } } });
+        send({ method: 'turn/started', params: { threadId: 'thread', turn: { id: 'turn' } } });
+        if (params.effort) send({ method: 'model/rerouted', params: { threadId: 'thread', turnId: 'turn', toModel: 'alternate' } });
+        send({ method: 'item/completed', params: { threadId: 'thread', item: { id: 'answer', type: 'agentMessage', text: '正文' } } });
+        send({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } });
+        return;
+      }
+      send({ id, result });
+    });`, { mode: 0o755 })
+  const command = { mode: 'app-server', command: script }
+  await fs.writeFile(configPath, JSON.stringify({ channels: { codex: command, claude: { mode: 'manual' } } }))
+  const settings = await codexSettings(configPath)
+  assert.deepEqual(settings.models.map(model => model.model), ['base-model', 'pro-model'])
+  assert.equal(settings.models[0].defaultEffort, 'low')
+  await assert.rejects(codexSettings(configPath, { model: 'pro', effort: 'low' }), /CODEX_EFFORT_UNAVAILABLE/u)
+  assert.equal((await codexSettings(configPath)).model, null)
+  await codexSettings(configPath, { model: 'pro', effort: 'high' })
+  await assert.rejects(fs.stat(requests), { code: 'ENOENT' })
+  const saved = JSON.parse(await fs.readFile(configPath, 'utf8'))
+  assert.deepEqual(saved.channels, { codex: { ...command, model: 'pro-model', effort: 'high' }, claude: { mode: 'manual' } })
+  const events = []
+  const explicit = await runCodex('PRIVATE_PROMPT', saved.channels.codex, { cwd: root, onEvent: event => events.push(event) })
+  assert.deepEqual({ model: explicit.model, effort: explicit.effort, effortSource: explicit.effortSource,
+    reroutedModel: explicit.reroutedModel }, { model: 'pro-model', effort: 'high', effortSource: 'explicit', reroutedModel: 'alternate' })
+  assert.equal(events.find(event => event.phase === 'accepted').codex.effort, 'high')
+  assert.ok(events.some(event => event.codex?.reroutedModel === 'alternate'))
+  await codexSettings(configPath, { model: null, effort: null })
+  const reset = JSON.parse(await fs.readFile(configPath, 'utf8'))
+  assert.deepEqual(reset.channels.codex, command)
+  const inheritedEvents = []
+  const inherited = await runCodex('PRIVATE_PROMPT', reset.channels.codex, { cwd: root, onEvent: event => inheritedEvents.push(event) })
+  assert.equal(inherited.model, 'base-model')
+  assert.equal(inherited.effort, 'medium')
+  assert.equal(inherited.effortSource, 'thread')
+  const wire = (await fs.readFile(requests, 'utf8')).trim().split('\n').map(JSON.parse)
+  const captured = [...events, ...inheritedEvents].flatMap(event => event.codexRpc ? [event.codexRpc] : [])
+  assert.deepEqual(captured.filter(record => record.direction === 'out').map(record => record.frame), wire.map(({ id, method, params }) => ({
+    id, method, params: method === 'thread/start' ? { model: params.model }
+      : { threadId: params.threadId, ...(Object.hasOwn(params, 'effort') ? { effort: params.effort } : {}) },
+  })))
+  assert.equal(wire[1].params.effort, 'high')
+  assert.equal(Object.hasOwn(wire[3].params, 'effort'), false)
+  assert.deepEqual(captured.find(record => record.direction === 'in').frame.result,
+    { model: 'pro-model', reasoningEffort: 'medium', thread: { id: 'thread' } })
+  assert.doesNotMatch(JSON.stringify(captured), /PRIVATE_|baseInstructions|developerInstructions|"input"/u)
 })
 
 test('MCP stdio holds its lease and forwards a real HTTP completion', async t => {

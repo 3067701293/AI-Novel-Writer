@@ -10,13 +10,13 @@
 
 更新代码后需在没有生成任务时重新启动转发站。终端日志会显示本机时间、任务用途、耗时和最近模型事件时间；完整请求标识收在书童控制台的技术详情中。app-server 的公开回复增量用于预览，私有推理文本不进入这份跟踪记录。CLI 和人工接手模式只报告能够确认的领取与完成状态。
 
-先安装 Codex CLI 并执行 `codex login`。检查当前账号与可用默认模型：
+先安装 Codex CLI 并执行 `codex login`。检查账号、转发站当前选择以及可用模型和推理强度：
 
 ```sh
 node tools/ai-relay/relay.mjs doctor
 ```
 
-这项检查只读取账号与模型列表；实际能否生成仍以真实运行结果为准。转发站不读取或复制账号令牌，由 Codex 管理登录和刷新。[官方 app-server 协议](https://learn.chatgpt.com/docs/app-server)定义了这套账号、线程和生成生命周期。
+`doctor` 使用转发站配置中的 Codex 命令和选项。若启动服务时指定了 `--config`，检查时也传入同一路径。这项检查只读取账号与模型列表，无需发起生成。`models[].defaultEffort` 是模型目录的推荐档位，继承后的档位以运行时的线程回报为准。[Codex app-server 协议](https://learn.chatgpt.com/docs/app-server)
 
 复制示例配置并启动：
 
@@ -37,7 +37,15 @@ node tools/ai-relay/relay.mjs serve
 }
 ```
 
-可用 `model` 指定账号实际可用的模型；省略时选 Codex 返回的默认模型。原生适配要求 ChatGPT 登录，仅在 `turn/completed` 且状态为 `completed`、取得最终文本之后才接受结果；失败、取消或提前断开均不能算成功。每条任务使用独立的临时线程。
+在源码开发版书童打开「设置 → AI 模型 → Codex 转接设置」，直接选择模型和推理强度。也可以在 [转发站面板](http://127.0.0.1:8787/) 的「Codex 自动转接设置」操作。两处保存同一份设置，用于此转发站收到的新请求。新代码需要重启正在运行的转发站。书童如果显示「转发站还在运行旧版」，重启后点「刷新可用模型」。
+
+模型和档位来自当前登录账号的 `model/list`，设置保存在当前转发站配置的 `channels.codex.model` 和 `channels.codex.effort`。使用「跟随 Codex 默认模型」时，转发站优先选用目录标注的默认模型。使用「继承 Codex」时，转发站省略当次请求的 `effort`，由 Codex 自行解析配置。这些选项适用于 `app-server` 自动转接。CLI 模式由 `args` 决定，MCP 人工接手使用接手对话自己的设置。
+
+每条自动任务使用独立的临时线程。可以在面板的「近期 Codex 请求」、书童「展开运行详情 → 日志」或转发站终端查看模型和档位。显式档位在 `turn/start` 获得确认后记为「已指定」，继承档位取自 `thread/start` 回报，缺失时显示未知。有 `model/rerouted` 事件时，面板与日志会显示改派的目标模型。已交回的自动请求也会写入 `<收件目录>/_done/<任务id>.done.receipt.json`。旧回执可能只记录模型。
+
+书童下边栏的「请求调试」显示转发站与 Codex app-server 实际交换的 JSON-RPC 摘录。展开该页可核对出站 `thread/start.params.model` 和 `turn/start.params.effort`，并用相同的 RPC ID 对照回包。选「继承 Codex」时，出站回合显示 `params.effort 缺省`，入站线程回包可能含 `result.reasoningEffort`。每次运行保留最近 96 条摘录，可筛选、复制或导出。摘录仅保留模型、推理强度、请求关联字段和 RPC 错误码。新版书童与新版转发站处理的新请求才会产生这些记录。
+
+只有 `turn/completed` 回报 `completed` 且已取得最终文本时，转发站才接受结果。面板的「候选已交回」表示该请求已回传。看到书童工作流「已完成并保存」才表示整次流程写入了作品。
 
 在书童「设置 → AI 模型」新增模型：
 
