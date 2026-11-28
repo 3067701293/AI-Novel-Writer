@@ -1,5 +1,7 @@
 import { useEditorStore } from './editor-store'
 import { useProjectStore } from './project-store'
+import { projectSessionContextFromProject } from '../shared/project-session-context'
+import { refreshCharacterRosterIfStale } from '../services/character-roster-refresh'
 
 /** 打开内置编辑器 */
 export function openBuiltinEditor(
@@ -9,7 +11,8 @@ export function openBuiltinEditor(
   narrativeThreadView?: 'plot-tree' | 'plans',
   chapterNumber?: number,
 ): void {
-  const projectKey = useProjectStore.getState().currentProject?.path
+  const project = useProjectStore.getState().currentProject
+  const projectKey = project?.path
   if (!projectKey) return
   useEditorStore.getState().openFile({
     id,
@@ -21,4 +24,8 @@ export function openBuiltinEditor(
     ...(type === 'chapter-card' && chapterNumber !== undefined ? { chapterNumber } : {}),
     projectKey,
   })
+  const session = projectSessionContextFromProject(project)
+  if (type === 'character' && session) {
+    void refreshCharacterRosterIfStale(session).catch(error => console.warn('[Cast] Could not refresh the roster.', error))
+  }
 }

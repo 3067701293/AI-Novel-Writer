@@ -69,7 +69,9 @@ export default function CharacterRoster({ projectKey }: { projectKey: string }) 
           <li className="cast-list-empty">
             {list.lastError
               ? text(`角色列表读取失败：${list.lastError}`, 'Could not load character list.')
-              : text('还没有角色。新建一位，或导入角色卡。', 'No characters yet. Add one or import character cards.')}
+              : list.loadingProjectKey !== null
+                ? text('正在读取角色名单…', 'Loading the cast…')
+                : text('还没有角色。新建一位，或导入角色卡。', 'No characters yet. Add one or import character cards.')}
           </li>
         )}
         {visibleCharacters.length > 0 && filteredCharacters.length === 0 && (

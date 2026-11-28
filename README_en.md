@@ -38,7 +38,7 @@
 > - A chapter goes from unwritten to final on one page: drafting, review, revision, merging, and finalization.
 > - The blueprint page's "Write chapter N" opens a small popover instead of a large form.
 > - Every generation run is shown in one run sheet, where you can cancel, pause a batch, or confirm continuation.
-> - Appearance offers light and dark only. The assistant chat entry is hidden for now and will return separately.
+> - Appearance offers light, dark, and system modes. The assistant chat entry is hidden for now and will return separately.
 >
 > See the [1.3.0 release notes](https://github.com/EthanYoQ/AI-Novel-Writer/releases/tag/v1.3.0) for details.
 
@@ -110,9 +110,17 @@ Only self-contained SKILL.md prompts are supported. Scripts, hooks, subagents, a
 
 ### Dark theme and two interface languages
 
-Appearance offers light and dark. The interface is available in Chinese and English. A book's writing language can be Chinese or English.
+Appearance offers light and dark themes, with an option to follow the system. The interface is available in Chinese and English. A book's writing language can be Chinese or English.
 
 ![Single-chapter view in the dark theme](docs/assets/readme/v130-en-chapter-dark.webp)
+
+## Share a novel with desktop agents
+
+The source development build adds a shared project service for Codex and Claude Desktop. Agents can read and edit the novel configuration, architecture, cast, chapter blueprints, and latest prose in the same project database, without a model API key. Saves check source revisions and commit atomically; prose edits create new draft versions. The UI refreshes while preserving unsaved local edits.
+
+This first version requires ShuTong to be running with the target novel open. See the [shared project service guide](tools/shared-project/README.md) for MCP configuration, CLI usage, and scope. Existing generation buttons, prompt templates, and the AI relay remain available.
+
+The source development build's [AI relay](tools/ai-relay/README.md) also supports automatic generation through Codex app-server using the locally signed-in ChatGPT account, plus CLI and desktop MCP handoffs. Tasks use exclusive leases, JSON validation, deadlines, and interrupted-request recovery. A workflow is complete only after ShuTong reports that its save steps have finished. The relay handles generation; the shared project service handles novel data.
 
 ## Supported models and services
 

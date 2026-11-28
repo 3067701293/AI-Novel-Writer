@@ -20,6 +20,16 @@ export function stepDuration(startedAt: string | undefined, completedAt: string 
 
 /** 调用记录里常见用途的说法；其余照原样显示。 */
 const PURPOSES: Record<string, [string, string]> = {
+  'character-architecture-manifest': ['规划角色身份', 'Plan character identities'],
+  'character-architecture-details': ['生成角色详情', 'Generate character profiles'],
+  'generate-global-config': ['生成作品设定', 'Generate book setup'],
+  'generate-global-config-replacement': ['校正作品设定', 'Correct book setup'],
+  'generate-global-guidance-replacement': ['校正创作指导', 'Correct writing guidance'],
+  'generate-field-core-outline': ['生成核心大纲', 'Generate core outline'],
+  'review-chapter-rebuild': ['重新整理审稿报告', 'Rebuild review report'],
+  'analyze-writing-style': ['分析文风', 'Analyze writing style'],
+  'import-inference': ['反推作品设定', 'Infer book setup'],
+  'import-chapter-blueprints': ['反推章节蓝图', 'Infer chapter blueprints'],
   generation: ['生成', 'Generation'],
   'chapter-draft': ['写正文', 'Chapter draft'],
   'chapter-draft-short-outline': ['写细纲', 'Chapter outline'],
@@ -32,7 +42,7 @@ const PURPOSES: Record<string, [string, string]> = {
   'character-state': ['角色状态', 'Character state'],
   'finalized-character-state': ['角色状态', 'Character state'],
   'chapter-blueprint-directory': ['生成蓝图', 'Blueprints'],
-  'generate-core-seed': ['填充设定', 'Setup fill'],
+  'generate-core-seed': ['生成故事前提', 'Generate story premise'],
   'generate-world-building': ['世界观', 'World-building'],
   'generate-plot-outline': ['情节大纲', 'Plot outline'],
   'planning-material-character-extraction': ['提取角色卡', 'Character extraction'],
@@ -40,6 +50,8 @@ const PURPOSES: Record<string, [string, string]> = {
 }
 
 export function callPurpose(purpose: string, text: Text): string {
+  const chapter = /^plot-outline:chapter:(\d+):(normal|compact)$/u.exec(purpose)
+  if (chapter) return text(`第 ${chapter[1]} 章大纲${chapter[2] === 'compact' ? '（重建）' : ''}`, `Chapter ${chapter[1]} outline${chapter[2] === 'compact' ? ' (rebuild)' : ''}`)
   const known = PURPOSES[purpose]
   return known ? text(...known) : purpose || '—'
 }

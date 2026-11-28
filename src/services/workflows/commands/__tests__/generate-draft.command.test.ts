@@ -633,6 +633,57 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(invoke).not.toHaveBeenCalledWith('db:draft-create', expect.anything(), expect.anything())
   }
 
+  it.each(['zh-CN', 'en-US'] as const)('exports the actual rendered system/user prompts without generation or persistence (%s)', async writingLanguage => {
+    const runtime = fakeOutcomes(outcome('本章正文。'.repeat(125), 'stop'))
+    const f = setup({ runtime, writingLanguage, wordsTarget: 500,
+      globalGuidance: 'GLOBAL_GUIDANCE_EXPORT', userGuidance: 'AUTHOR_GUIDANCE_EXPORT',
+      writingStyle: 'STYLE_EXPORT', premise: 'PREMISE_EXPORT',
+      knowledgeResults: [{ text: 'KNOWLEDGE_EXPORT', fileName: 'reference.md', score: 0.9 }] })
+    f.context.writingSkills = { drafting: { skillId: 'export-skill', name: 'Export skill', stage: 'drafting',
+      source: 'project', writingLanguage, content: 'SKILL_EXPORT', utf8Bytes: 12 } }
+    const exported = await f.command.exportPrompt({ step: {}, context: f.context, callbacks: f.callbacks })
+    expect(runtime.createRuntime).not.toHaveBeenCalled()
+    expect(runtime.complete).not.toHaveBeenCalled()
+    expectNoDraftPersistence(f.invoke)
+    expect(f.invoke.mock.calls.some(([channel]) => String(channel).startsWith('generation:'))).toBe(false)
+    expect(f.invoke.mock.calls.some(([channel]) => /(?:create|write|save|next-version)/u.test(String(channel)))).toBe(false)
+    for (const text of ['GLOBAL_GUIDANCE_EXPORT', 'AUTHOR_GUIDANCE_EXPORT', 'STYLE_EXPORT', 'PREMISE_EXPORT', 'KNOWLEDGE_EXPORT', 'SKILL_EXPORT']) {
+      expect(exported).toContain(text)
+    }
+    await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+    const task = runtime.complete.mock.calls[0]![0]
+    const system = task.messages.find(message => message.role === 'system')!.content
+    const user = stripDraftShortOutlineBlock(task.messages.find(message => message.role === 'user')!.content,
+      '目标：读信；前驱：信已送到；行动与结果：本章读完信；结尾：保留原约束。')
+    expect(exported).toBe(writingLanguage === 'en-US'
+      ? `[System instructions]\n${system}\n\n[Writing prompt]\n${user}`
+      : `【系统指令】\n${system}\n\n【写作提示词】\n${user}`)
+  })
+
+  it('refuses to export materials after switching projects while reading them', async () => {
+    const runtime = fakeOutcomes(outcome('unused', 'stop'))
+    const f = setup({ runtime })
+    const original = f.invoke.getMockImplementation()!
+    f.invoke.mockImplementation(async (channel, ...args) => {
+      const result = await original(channel, ...args)
+      if (channel === 'kb:search-writing-context') useProjectStore.setState({ currentProject: null })
+      return result
+    })
+    await expect(f.command.exportPrompt({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow('当前项目已切换')
+    expect(runtime.createRuntime).not.toHaveBeenCalled()
+    expectNoDraftPersistence(f.invoke)
+  })
+
+  it('exports long author guidance in full, without a clipboard-sized truncation', async () => {
+    const runtime = fakeOutcomes(outcome('unused', 'stop'))
+    const guidance = `GUIDANCE_START\n${'保留这段完整指导。'.repeat(12_000)}\nGUIDANCE_END`
+    const f = setup({ runtime, userGuidance: guidance })
+    const prompt = await f.command.exportPrompt({ step: {}, context: f.context, callbacks: f.callbacks })
+    expect(prompt).toContain(guidance)
+    expect(runtime.createRuntime).not.toHaveBeenCalled()
+    expectNoDraftPersistence(f.invoke)
+  })
+
   it.each([
     ['renamed', [], ['AUTHOR_PROFILE_SENTINEL'], []],
     ['reused', [{ name: '旧名', characterId: 'stable-b', role: 'supporting', personality: 'WRONG_PROFILE', currentState: {} }], [], ['AUTHOR_PROFILE_SENTINEL', 'WRONG_PROFILE']],

@@ -1,5 +1,7 @@
 import { useEffect, useId, useState } from 'react'
-import { ChevronRight, PenLine } from 'lucide-react'
+import { ChevronRight, Copy, PenLine } from 'lucide-react'
+import { exportChapterPrompt } from '../../../services/workflows/chapter-prompt-export'
+import { createChapterInfoFromDialogInput } from '../../../services/workflows/chapter-creation-parameters'
 import type { ConsistencyPreflightResult } from '../../../services/consistency-preflight'
 import { ipc } from '../../../services/ipc-client'
 import {
@@ -20,6 +22,7 @@ import { useStageStore } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { useAnchoredLayer } from '../../ui/use-anchored-layer'
+import { Button } from '../../ui/Button'
 import SplitAction from './SplitAction'
 import WritePreflight from './WritePreflight'
 
@@ -53,6 +56,9 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const [copiedInput, setCopiedInput] = useState<string | null>(null)
+  const sessionKey = useProjectStore(s => `${s.currentProject?.id}:${s.currentProject?.sessionLease}`)
   const modelFieldId = useId()
   const guidanceFieldId = useId()
   const hintFieldId = useId()
@@ -61,6 +67,32 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const selectedModelId = modelId ?? preferredGenerationModelId(models, draftingModelId)
   const modelError = generationModelError(models, selectedModelId, text)
   const userGuidance = guidance ?? blueprint.userGuidance
+  const promptInputKey = JSON.stringify([sessionKey, chapterNumber, blueprint, userGuidance, knowledgeHint])
+
+  const copyPrompt = async () => {
+    const project = useProjectStore.getState().currentProject
+    const session = captureProjectSession(project)
+    if (!session || busy || copying) return
+    setCopying(true)
+    setCopiedInput(null)
+    try {
+      const wordsPerChapter = project?.novelConfig.wordsPerChapter
+      const form = chapterWriteFormFromPrefill({ ...blueprint, userGuidance, chapterNumber }, chapterDefaultWordsTarget(wordsPerChapter))
+      const prompt = await exportChapterPrompt(createChapterInfoFromDialogInput({ ...form,
+        projectPath: session.projectPath, knowledgeQueryHint: knowledgeHint, defaultWordsTarget: chapterDefaultWordsTarget(wordsPerChapter),
+      }), session, locale)
+      if (!isProjectSessionCurrent(session)) return
+      await navigator.clipboard.writeText(prompt)
+      if (isProjectSessionCurrent(session)) setCopiedInput(promptInputKey)
+    } catch (error) {
+      if (isProjectSessionCurrent(session)) {
+        setMessage(displayedErrorMessage(locale, error))
+        show()
+      }
+    } finally {
+      setCopying(false)
+    }
+  }
 
   useEffect(() => {
     if (writeRequest?.chapterNumber !== chapterNumber) return
@@ -84,7 +116,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const start = async (ignoreFindingsOnce: boolean, expected?: ProjectSessionContext) => {
     const project = useProjectStore.getState().currentProject
     const session = captureProjectSession(project)
-    if (!session || busy || (expected && !isProjectSessionCurrent(expected))) return
+    if (!session || busy || copying || (expected && !isProjectSessionCurrent(expected))) return
     setBusy(true)
     setStarting(true)
     try {
@@ -162,74 +194,83 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const showPreflight = preflight && (preflight.findings.length > 0 || preflight.exemptions.some(item => !item.revoked))
 
   return (
-    <SplitAction
-      layer={layer}
-      label={label}
-      icon={<PenLine size={15} aria-hidden />}
-      disabled={busy}
-      busy={starting}
-      onRun={() => void start(false)}
-      optionsLabel={text('本次写作选项', 'Options for this run')}
-      popoverClassName="stage-write-pop"
-    >
-      <div className="pi-field">
-        <label htmlFor={modelFieldId}>{text('本次模型', 'Model for this run')} <em>{text('只用于这一次', 'This run only')}</em></label>
-        <select
-          id={modelFieldId}
-          className="pi-input"
-          value={selectedModelId ?? ''}
-          disabled={generationModels.length === 0}
-          onChange={event => { setModelId(event.target.value || null); setMessage(null) }}
-        >
-          <option value="" disabled>{text('请选择可用生成模型', 'Select a generation model')}</option>
-          {generationModels.map(model => (
-            <option key={model.id} value={model.id}>
-              {model.name || model.modelName}{model.id === defaultModelId ? text('（默认）', ' (default)') : ''}
-            </option>
-          ))}
-        </select>
-        {modelError && <p className="stage-write-error" role="alert">{modelError}</p>}
-      </div>
-      <div className="pi-field">
-        <label htmlFor={guidanceFieldId}>{text('作者微操指导', 'Author guidance')} <em>{text('可选', 'Optional')}</em></label>
-        <textarea
-          id={guidanceFieldId}
-          className="pi-input stage-write-textarea"
-          rows={3}
-          value={userGuidance}
-          placeholder={text('比如：开头只写声音；结尾停在回头之前。', 'For example: open on sound only; end just before they turn around.')}
-          onChange={event => setGuidance(event.target.value)}
-        />
-      </div>
-      <details className="stage-write-more">
-        <summary>
-          <ChevronRight size={14} aria-hidden />
-          {text('更多', 'More')}
-          <small>{text('知识库检索关键词', 'Knowledge search terms')}</small>
-        </summary>
+    <div className="stage-write-actions">
+      <SplitAction
+        layer={layer}
+        label={label}
+        icon={<PenLine size={15} aria-hidden />}
+        disabled={busy || copying}
+        busy={starting}
+        onRun={() => void start(false)}
+        optionsLabel={text('本次写作选项', 'Options for this run')}
+        popoverClassName="stage-write-pop"
+      >
         <div className="pi-field">
-          <label htmlFor={hintFieldId}>{text('知识库检索关键词', 'Knowledge search terms')} <em>{text('可选', 'Optional')}</em></label>
-          <input
-            id={hintFieldId}
+          <label htmlFor={modelFieldId}>{text('本次模型', 'Model for this run')} <em>{text('只用于这一次', 'This run only')}</em></label>
+          <select
+            id={modelFieldId}
             className="pi-input"
-            value={knowledgeHint}
-            placeholder={text('如：剑法传承、草原地貌', 'e.g. sword inheritance, grassland terrain')}
-            onChange={event => setKnowledgeHint(event.target.value)}
+            value={selectedModelId ?? ''}
+            disabled={generationModels.length === 0}
+            onChange={event => { setModelId(event.target.value || null); setMessage(null) }}
+          >
+            <option value="" disabled>{text('请选择可用生成模型', 'Select a generation model')}</option>
+            {generationModels.map(model => (
+              <option key={model.id} value={model.id}>
+                {model.name || model.modelName}{model.id === defaultModelId ? text('（默认）', ' (default)') : ''}
+              </option>
+            ))}
+          </select>
+          {modelError && <p className="stage-write-error" role="alert">{modelError}</p>}
+        </div>
+        <div className="pi-field">
+          <label htmlFor={guidanceFieldId}>{text('作者微操指导', 'Author guidance')} <em>{text('可选', 'Optional')}</em></label>
+          <textarea
+            id={guidanceFieldId}
+            className="pi-input stage-write-textarea"
+            rows={3}
+            value={userGuidance}
+            placeholder={text('比如：开头只写声音；结尾停在回头之前。', 'For example: open on sound only; end just before they turn around.')}
+            onChange={event => setGuidance(event.target.value)}
           />
         </div>
-      </details>
-      {showPreflight && (
-        <WritePreflight
-          preflight={preflight}
-          busy={busy}
-          onIgnoreOnce={() => void start(true)}
-          onRerun={() => void start(false)}
-          onSave={(key, reason) => void saveArrangement(key, reason)}
-          onRevoke={key => void revokeArrangement(key)}
-        />
-      )}
-      {message && <p className="stage-write-error" role="alert">{message}</p>}
-      <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`)}</p>
-    </SplitAction>
+        <details className="stage-write-more">
+          <summary>
+            <ChevronRight size={14} aria-hidden />
+            {text('更多', 'More')}
+            <small>{text('知识库检索关键词', 'Knowledge search terms')}</small>
+          </summary>
+          <div className="pi-field">
+            <label htmlFor={hintFieldId}>{text('知识库检索关键词', 'Knowledge search terms')} <em>{text('可选', 'Optional')}</em></label>
+            <input
+              id={hintFieldId}
+              className="pi-input"
+              value={knowledgeHint}
+              placeholder={text('如：剑法传承、草原地貌', 'e.g. sword inheritance, grassland terrain')}
+              onChange={event => setKnowledgeHint(event.target.value)}
+            />
+          </div>
+        </details>
+        {showPreflight && (
+          <WritePreflight
+            preflight={preflight}
+            busy={busy}
+            onIgnoreOnce={() => void start(true)}
+            onRerun={() => void start(false)}
+            onSave={(key, reason) => void saveArrangement(key, reason)}
+            onRevoke={key => void revokeArrangement(key)}
+          />
+        )}
+        {message && <p className="stage-write-error" role="alert">{message}</p>}
+        <p className="stage-write-foot">{text('复制完整提示词可交给其他 AI 写作。包含当前资料和写作指令，不含模型生成的短细纲；复制不会开始生成或保存正文。',
+          'Copy the full prompt to write with another AI. Includes current materials and instructions, without a model-generated short outline. Copying does not start generation or save prose.')}</p>
+        <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`)}</p>
+      </SplitAction>
+      <Button variant="secondary" disabled={busy || copying} aria-busy={copying || undefined} onClick={() => void copyPrompt()}
+        title={text('复制系统指令与完整写作提示词，交给其他 AI 写作', 'Copy system instructions and the full writing prompt for another AI')}>
+        <Copy size={15} aria-hidden />{copying ? text('正在组装提示词…', 'Preparing prompt…') : text('复制完整提示词', 'Copy full prompt')}
+      </Button>
+      {copiedInput === promptInputKey && <span className="stage-write-copy-status" role="status">{text('完整写作提示词已复制', 'Full writing prompt copied')}</span>}
+    </div>
   )
 }

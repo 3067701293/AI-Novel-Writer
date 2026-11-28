@@ -25,6 +25,8 @@ export interface LLMGenerateOptions {
    * process default.
    */
   conversationId?: string
+  /** Local relay display label; never forwarded to external providers. */
+  purpose?: string
   signal?: AbortSignal
 }
 

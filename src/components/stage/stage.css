@@ -15,6 +15,7 @@
 @import './styles/stage-settings.css';
 @import './styles/stage-legacy-bridge.css';
 @import './run/run-sheet.css';
+@import './run/run-console.css';
 @import './architecture/architecture.css';
 @import './characters/characters.css';
 @import './blueprint/blueprint.css';

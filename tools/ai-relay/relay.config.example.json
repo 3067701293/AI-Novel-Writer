@@ -1,0 +1,15 @@
+{
+  "channels": {
+    "claude": {
+      "mode": "manual"
+    },
+    "codex": {
+      "mode": "app-server",
+      "command": "codex",
+      "timeoutMinutes": 20
+    },
+    "gemini": {
+      "mode": "manual"
+    }
+  }
+}

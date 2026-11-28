@@ -16,6 +16,9 @@ import { useWorkflowStore, type WorkflowDefinition } from '../../../../stores/wo
 import BatchWriteDialog from '../../blueprint/BatchWriteDialog'
 import WriteChapterPopover from '../WriteChapterPopover'
 
+const exportChapterPrompt = vi.hoisted(() => vi.fn())
+vi.mock('/src/services/workflows/chapter-prompt-export.ts', () => ({ exportChapterPrompt }))
+
 const createChapterWorkflow = vi.hoisted(() => vi.fn())
 // 用以 /src 开头的路径：检出路径含空格时（本机 Vibe Coding Project），浏览器模式匹配不到相对路径的模拟。
 vi.mock('/src/services/workflows/chapter-workflow.ts', async importOriginal => {
@@ -150,6 +153,7 @@ beforeEach(async () => {
   await vi.waitFor(() => expect([window.innerWidth, window.innerHeight]).toEqual([1280, 900]))
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   createChapterWorkflow.mockClear()
+  exportChapterPrompt.mockReset().mockResolvedValue('【系统指令】\nSYSTEM\n\n【写作提示词】\nFULL_PROMPT')
   writtenLogs = []
   continuityProjections = []
   exemptions = []
@@ -204,6 +208,54 @@ function expectedLaunch(changes: { generationModelId: string; userGuidance: stri
 }
 
 describe('写作此章弹层', () => {
+  it('没有生成模型也能复制完整提示词，并使用当前指导与检索关键词，不启动工作流', async () => {
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    try {
+      useLLMStore.setState({ models: [], defaultModelId: null })
+      await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+      await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
+      const popover = page.getByRole('dialog', { name: '本次写作选项' })
+      await act(async () => popover.getByLabelText(/作者微操指导/).fill('只写海上的声音'))
+      await act(async () => popover.getByText('更多').click())
+      await act(async () => popover.getByLabelText(/知识库检索关键词/).fill('航海日志'))
+      await act(async () => page.getByRole('button', { name: '复制完整提示词', exact: true }).click())
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('【系统指令】\nSYSTEM\n\n【写作提示词】\nFULL_PROMPT'))
+      expect(exportChapterPrompt).toHaveBeenCalledWith(expect.objectContaining({ chapterNumber: 5,
+        projectPath: PROJECT_PATH, userGuidance: '只写海上的声音', knowledgeQueryHint: '航海日志', wordsTarget: 2600 }), SESSION, 'zh-CN')
+      expect(startWorkflow).not.toHaveBeenCalled()
+      expect(writtenLogs).toEqual([])
+      await expect.element(page.getByRole('status')).toHaveTextContent('完整写作提示词已复制')
+    } finally { writeText.mockRestore() }
+  })
+
+  it('组装期间换了作品，不写剪贴板', async () => {
+    let finish!: (value: string) => void
+    exportChapterPrompt.mockImplementation(() => new Promise<string>(resolve => { finish = resolve }))
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    try {
+      await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+      await act(async () => page.getByRole('button', { name: '复制完整提示词', exact: true }).click())
+      await vi.waitFor(() => expect(exportChapterPrompt).toHaveBeenCalledOnce())
+      await act(async () => {
+        useProjectStore.setState({ currentProject: null })
+        finish('old project prompt')
+      })
+      expect(writeText).not.toHaveBeenCalled()
+      expect(startWorkflow).not.toHaveBeenCalled()
+    } finally { writeText.mockRestore() }
+  })
+
+  it('剪贴板写入失败时显示错误，不谎报复制成功', async () => {
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Clipboard unavailable'))
+    try {
+      await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+      await act(async () => page.getByRole('button', { name: '复制完整提示词', exact: true }).click())
+      await vi.waitFor(() => expect(page.getByRole('alert').element().textContent).toContain('Clipboard unavailable'))
+      expect(page.getByRole('status').query()).toBeNull()
+      expect(startWorkflow).not.toHaveBeenCalled()
+    } finally { writeText.mockRestore() }
+  })
+
   it('同一蓝图下直接写作，交给工作流的参数与旧的章节创作对话框一致', async () => {
     const prefill = blueprintWritePrefill(BLUEPRINT)
     await render(<WriteChapterPopover chapterNumber={BLUEPRINT.chapterNumber} blueprint={prefill} label="写第 5 章" />)

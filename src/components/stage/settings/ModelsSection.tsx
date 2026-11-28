@@ -15,6 +15,7 @@ import { DangerConfirm } from '../../ui/DangerConfirm'
 import { EmptyState } from '../../ui/EmptyState'
 import { Menu } from '../../ui/Menu'
 import { Notice } from '../../ui/Notice'
+import { CodexRelaySettings } from './CodexRelaySettings'
 
 function providerName(model: ModelProfile): string {
   const preset = BUILTIN_PRESETS.find(candidate => candidate.provider === model.provider)
@@ -61,6 +62,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   return (
     <>
       {header(section.models.length > 0 ? add : null)}
+      {!retrieval && <CodexRelaySettings models={section.models} />}
       {retrieval && (embeddingMissing
         ? (
           <Notice

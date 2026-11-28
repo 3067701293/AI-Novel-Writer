@@ -2,6 +2,8 @@ import { hashAuthorText, isContentHash, sameProjectEpoch, type FrozenInputFinger
 
 /** Safe transport metadata; all relative times use the request's monotonic clock. */
 export interface GenerationTransportDiagnostics {
+  /** Local relay extension, strictly display-only; heartbeat is distinct from model activity. */
+  relay?: import('./relay-progress').RelayProgressSnapshot
   startedAt: number
   elapsedMs: number
   firstResponseMs: number | null
@@ -103,8 +105,10 @@ export async function assertVisibleSnapshot(previous: VisibleArtifact, next: Vis
 }
 
 /** Provider failures that resending the same request cannot fix: the run ends with the code. */
-export const TERMINAL_PROVIDER_FAILURE_CODES = ['GENERATION_CONTEXT_LENGTH_EXCEEDED'] as const
+export const CODEX_RELAY_PREFLIGHT_FAILURE_CODES = ['CODEX_MODEL_UNAVAILABLE', 'CODEX_EFFORT_UNAVAILABLE', 'CHATGPT_LOGIN_REQUIRED'] as const
+export const TERMINAL_PROVIDER_FAILURE_CODES = ['GENERATION_CONTEXT_LENGTH_EXCEEDED', ...CODEX_RELAY_PREFLIGHT_FAILURE_CODES] as const
+export type TerminalProviderFailureCode = typeof TERMINAL_PROVIDER_FAILURE_CODES[number]
 
-export function isTerminalProviderFailure(code: unknown): code is typeof TERMINAL_PROVIDER_FAILURE_CODES[number] {
+export function isTerminalProviderFailure(code: unknown): code is TerminalProviderFailureCode {
   return (TERMINAL_PROVIDER_FAILURE_CODES as readonly unknown[]).includes(code)
 }

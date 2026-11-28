@@ -13,6 +13,7 @@ import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { DangerConfirm } from '../ui/DangerConfirm'
 import RunSheet from './run/RunSheet'
+import RunConsole from './run/RunConsole'
 import StageArchitecture from './architecture/StageArchitecture'
 import StageCharacters from './characters/StageCharacters'
 import StageLibrary from './library/StageLibrary'
@@ -201,6 +202,7 @@ export default function StageWorkspace({ library, focus }: { library: boolean; f
           </div>
         )}
       </div>
+      {!focus && <RunConsole />}
       <DangerConfirm
         open={pending !== null}
         onOpenChange={open => { if (!open) cancelCloseTab() }}

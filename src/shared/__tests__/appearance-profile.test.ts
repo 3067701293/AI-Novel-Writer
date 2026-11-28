@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  INITIAL_APPEARANCE, migrateLegacyAppearance, migratePreviousAppearance, parseAppearanceProfile, serializeAppearanceProfile,
+  INITIAL_APPEARANCE, migrateLegacyAppearance, migratePreviousAppearance, migrateV3Appearance, parseAppearanceProfile, serializeAppearanceProfile,
 } from '../appearance-profile'
 
 /** RD-10 之前写下的配置：v1 的外壳只能是 unset、classic、writer，v2 还可以是 stage。 */
@@ -9,7 +9,7 @@ const previous = (fields: Record<string, unknown> = {}) => JSON.stringify({
   uiFont: 'inter', origin: 'author', legacyImportCompleted: true, legacyFontDefaultsVersion: 0, ...fields,
 })
 
-describe('RD-10 之前的外观配置迁到 v3', () => {
+describe('RD-10 之前的外观配置迁到当前版本', () => {
   it.each([
     ['light', 'light'], ['paper', 'light'], ['dark', 'dark'], ['galaxy', 'dark'],
   ])('旧主题 %s 迁为 %s，修订号、缩放、字体与来源照搬', (colorTheme, expected) => {
@@ -19,10 +19,10 @@ describe('RD-10 之前的外观配置迁到 v3', () => {
     })
   })
 
-  it.each([[1, 'unset'], [1, 'classic'], [1, 'writer'], [2, 'unset'], [2, 'stage']])('v%i 的外壳偏好 %s 迁移后丢弃，v3 不存外壳', (schemaVersion, shellPreference) => {
+  it.each([[1, 'unset'], [1, 'classic'], [1, 'writer'], [2, 'unset'], [2, 'stage']])('v%i 的外壳偏好 %s 迁移后丢弃，当前版本不存外壳', (schemaVersion, shellPreference) => {
     const profile = migratePreviousAppearance(previous({ schemaVersion, shellPreference }))
     expect(profile).not.toHaveProperty('shellPreference')
-    expect(JSON.parse(serializeAppearanceProfile(profile))).toEqual({ schemaVersion: 3, ...profile })
+    expect(JSON.parse(serializeAppearanceProfile(profile))).toEqual({ schemaVersion: 4, ...profile })
   })
 
   it('旧配置仍按它当时的规则校验：v1 里的 stage、未知版本与字段、坏 JSON、未知主题都拒绝', () => {
@@ -47,7 +47,7 @@ describe('旧皮肤', () => {
   })
 })
 
-describe('更早的主题键迁到 v3', () => {
+describe('更早的主题键迁到当前版本', () => {
   it('没有任何旧配置时是初始的浅色偏好', () => {
     expect(migrateLegacyAppearance(null, 'dark')).toEqual(INITIAL_APPEARANCE)
     expect(INITIAL_APPEARANCE.colorTheme).toBe('light')
@@ -76,9 +76,9 @@ describe('更早的主题键迁到 v3', () => {
   })
 })
 
-describe('v3 的存储格式', () => {
+describe('v4 的存储格式', () => {
   const stored = (fields: Record<string, unknown> = {}) => JSON.stringify({
-    schemaVersion: 3, revision: 4, colorTheme: 'dark', zoom: 1.1, writingFont: 'inter', uiFont: 'system',
+    schemaVersion: 4, revision: 4, colorTheme: 'dark', zoom: 1.1, writingFont: 'inter', uiFont: 'system',
     origin: 'author', legacyImportCompleted: true, ...fields,
   })
 
@@ -88,9 +88,15 @@ describe('v3 的存储格式', () => {
     expect(serializeAppearanceProfile(profile)).toBe(stored())
   })
 
+  it('跟随系统可以保存并读回', () => {
+    const profile = { ...INITIAL_APPEARANCE, colorTheme: 'system' as const }
+    expect(parseAppearanceProfile(serializeAppearanceProfile(profile))).toEqual(profile)
+  })
+
   it.each([
     [{ schemaVersion: 1 }, 'APPEARANCE_PROFILE_INVALID'],
     [{ schemaVersion: 2 }, 'APPEARANCE_PROFILE_INVALID'],
+    [{ schemaVersion: 3 }, 'APPEARANCE_PROFILE_INVALID'],
     [{ colorTheme: 'paper' }, 'APPEARANCE_PROFILE_INVALID'],
     [{ colorTheme: 'galaxy' }, 'APPEARANCE_PROFILE_INVALID'],
     [{ revision: 0 }, 'APPEARANCE_PROFILE_INVALID'],
@@ -103,5 +109,23 @@ describe('v3 的存储格式', () => {
   it('坏 JSON 拒绝；写入前同样校验', () => {
     expect(() => parseAppearanceProfile('{bad-json')).toThrow('APPEARANCE_JSON_INVALID')
     expect(() => serializeAppearanceProfile({ ...INITIAL_APPEARANCE, zoom: 9 })).toThrow('APPEARANCE_PROFILE_INVALID')
+  })
+})
+
+describe('v3 外观配置迁移', () => {
+  const v3 = { schemaVersion: 3, revision: 7, colorTheme: 'dark', zoom: 1.2, writingFont: 'inter', uiFont: 'system',
+    origin: 'author', legacyImportCompleted: true }
+
+  it('保留原有设置，并允许写入新的格式', () => {
+    const migrated = migrateV3Appearance(JSON.stringify(v3))
+    expect(migrated).toEqual({ ...INITIAL_APPEARANCE, revision: 7, colorTheme: 'dark', zoom: 1.2,
+      writingFont: 'inter', uiFont: 'system', origin: 'author' })
+    expect(JSON.parse(serializeAppearanceProfile(migrated))).toEqual({ ...v3, schemaVersion: 4 })
+  })
+
+  it('按旧版规则拒绝不认识的主题、版本与字段', () => {
+    expect(() => migrateV3Appearance(JSON.stringify({ ...v3, colorTheme: 'system' }))).toThrow('APPEARANCE_PROFILE_INVALID')
+    expect(() => migrateV3Appearance(JSON.stringify({ ...v3, schemaVersion: 4 }))).toThrow('APPEARANCE_PROFILE_INVALID')
+    expect(() => migrateV3Appearance(JSON.stringify({ ...v3, extra: true }))).toThrow('APPEARANCE_UNKNOWN_FIELDS')
   })
 })

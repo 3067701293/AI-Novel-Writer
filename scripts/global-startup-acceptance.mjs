@@ -8,8 +8,8 @@ import { _electron as electron } from 'playwright'
 import { STAGE_SHELL } from './redesign/pages/stage.mjs'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-// RD-10 起外观只读写 v3 键；旧键（v1、v2）只读不写。
-const appearanceKey = 'ai-novel-writer-appearance-v3'
+// 当前外观写入 v4 键；旧键只读不写。
+const appearanceKey = 'ai-novel-writer-appearance-v4'
 const previousAppearanceKey = 'ai-novel-writer-appearance'
 const themeKey = 'ai-novel-writer-theme'
 const shellKey = 'ai-novel-writer-ui-version'
@@ -106,7 +106,7 @@ if (process.argv.includes('--help')) {
         canonical: JSON.parse(localStorage.getItem(appearanceKey)), theme: localStorage.getItem(themeKey),
         shell: localStorage.getItem(shellKey), unrelated: localStorage.getItem('startup-unrelated-selection'),
       }), { appearanceKey, themeKey, shellKey })
-      assert.equal(stored.canonical.schemaVersion, 3); assert.equal('shellPreference' in stored.canonical, false); assert.equal(stored.canonical.colorTheme, 'dark')
+      assert.equal(stored.canonical.schemaVersion, 4); assert.equal('shellPreference' in stored.canonical, false); assert.equal(stored.canonical.colorTheme, 'dark')
       assert.equal(stored.canonical.zoom, 1.1); assert.equal(stored.canonical.uiFont, 'system'); assert.equal(stored.canonical.writingFont, 'system')
       assert.equal(stored.theme, oldTheme); assert.equal(stored.shell, 'v1'); assert.equal(stored.unrelated, 'synthetic-selected-model')
     } finally { await session.app.close() }

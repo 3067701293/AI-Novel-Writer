@@ -6,7 +6,6 @@ import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowReasoningStore } from '../../../stores/workflow-reasoning-store'
 import { useWorkflowStore, type WorkflowRun, type WorkflowStep } from '../../../stores/workflow-store'
-import { runProgress } from '../../../stores/navigation/stage-progress'
 import { CharacterProposalSelectionPanel } from '../../characters/CharacterProposalSelectionPanel'
 import { isCurrentSessionRun, openArchitectureFor, openNovelConfigurationFor, runFailure, useResumePlotOutline } from '../../run/run-failure'
 import { ACTIVE_RUN_STATUSES, splitThinking } from '../../run/run-output'
@@ -18,6 +17,9 @@ import { Notice } from '../../ui/Notice'
 import { ProgressRing } from '../ProgressRing'
 import { ImportSuggestions } from './ImportSuggestions'
 import { clockTime, stepDuration } from './run-format'
+import { RunActivity } from './RunActivity'
+import { runProgressLabel } from './run-activity-format'
+import { useStageStore } from '../../../stores/navigation/stage-store'
 
 type Text = (zh: string, en: string) => string
 
@@ -33,9 +35,9 @@ const STATUS_TEXT: Record<WorkflowRun['status'], [string, string]> = {
 
 function runMeta(run: WorkflowRun, model: string | undefined, text: Text, locale: Parameters<typeof clockTime>[1]): string {
   const started = text(`${clockTime(run.createdAt, locale)} 开始`, `Started ${clockTime(run.createdAt, locale)}`)
-  const percent = `${Math.round(runProgress(run) * 100)}%`
-  const status = run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter')
-    : run.status === 'running' || run.status === 'waiting' ? percent
+  const status = run.stopReason === 'cancelled' ? text('已中止', 'Stopped')
+    : run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter')
+    : run.status === 'running' || run.status === 'waiting' ? runProgressLabel(run, text)
       : text(...STATUS_TEXT[run.status])
   return [started, model, status].filter(Boolean).join(' · ')
 }
@@ -103,6 +105,10 @@ export function RunDetails({ run, primary = true }: { run: WorkflowRun; primary?
   const text = useLocaleStore(s => s.text)
   return (
     <>
+      <RunActivity run={run} />
+      <Button variant="text" size="sm" className="run-expand-console" onClick={() => useStageStore.setState({ runConsole: { projectKey: run.projectPath, runId: run.id } })}>
+        {text('展开运行详情', 'Expand run details')}
+      </Button>
       <RunSteps run={run} live={ACTIVE_RUN_STATUSES.has(run.status)} text={text} />
       {run.type === 'novel_import' && run.status === 'completed' && <ImportSuggestions run={run} />}
       {run.status === 'failed' && <RunFailureNotice run={run} primary={primary} />}
@@ -144,6 +150,7 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
           <RunStep
             key={step.id}
             step={step}
+            stopped={run.stopReason === 'cancelled' && index === run.currentStepIndex && step.status === 'failed'}
             live={live && step.status === 'running'}
             reasoning={current ? reasoning : ''}
             open={open[step.id] ?? openByDefault}
@@ -156,25 +163,28 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
   )
 }
 
-function StepIcon({ step }: { step: WorkflowStep }) {
+function StepIcon({ step, stopped }: { step: WorkflowStep; stopped: boolean }) {
+  if (stopped) return <Pause className="run-step-icon" data-tone="todo" size={16} aria-hidden />
   switch (step.status) {
     case 'completed': return <CircleCheck className="run-step-icon" data-tone="ok" size={16} aria-hidden />
     case 'failed': return <CircleX className="run-step-icon" data-tone="danger" size={16} aria-hidden />
-    case 'running': return <ProgressRing className="run-step-icon" size={16} stroke={2} ratio={Math.max(0.08, (step.progress ?? 0) / 100)} />
+    case 'running': return <ProgressRing className="run-step-icon run-step-spinning" size={16} stroke={2} ratio={0.2} />
     default: return <CircleDashed className="run-step-icon" data-tone="todo" size={16} aria-hidden />
   }
 }
 
-function stepMeta(step: WorkflowStep, text: Text): string {
+function stepMeta(step: WorkflowStep, text: Text, stopped: boolean): string {
+  if (stopped) return text('已中止', 'Stopped')
   if (step.status === 'completed') return stepDuration(step.startedAt, step.completedAt, text)
   if (step.status === 'skipped') return text('已跳过', 'Skipped')
   if (step.status === 'failed') return text('失败', 'Failed')
-  if (step.status === 'running' && step.progress !== undefined && step.generationActivity?.operation !== 'review-chapter') return `${step.progress}%`
+  if (step.status === 'running') return text('运行中', 'Running')
   return ''
 }
 
-function RunStep({ step, live, reasoning, open, onToggle, text }: {
+function RunStep({ step, live, reasoning, open, onToggle, text, stopped }: {
   step: WorkflowStep
+  stopped: boolean
   /** 这一步正在运行：输出持续追加，自动滚到最新。 */
   live: boolean
   reasoning: string
@@ -189,9 +199,9 @@ function RunStep({ step, live, reasoning, open, onToggle, text }: {
   const reviewing = live && step.generationActivity?.operation === 'review-chapter'
   const row = (
     <>
-      <StepIcon step={step} />
+      <StepIcon step={step} stopped={stopped} />
       <span className="run-step-name">{step.name}</span>
-      <span className="run-step-meta">{stepMeta(step, text)}</span>
+      <span className="run-step-meta">{stepMeta(step, text, stopped)}</span>
       {hasDetail && <ChevronRight className="run-step-chevron" size={14} aria-hidden />}
     </>
   )
@@ -210,7 +220,7 @@ function RunStep({ step, live, reasoning, open, onToggle, text }: {
             </details>
           )}
           {output.content && <StepOutput content={output.content} live={live} text={text} />}
-          {step.error && <p className="run-step-error">{step.error}</p>}
+          {step.error && <p className="run-step-error">{stopped ? text('本步骤已中止。', 'This step was stopped.') : step.error}</p>}
         </div>
       )}
     </li>
@@ -250,16 +260,20 @@ function StepOutput({ content, live, text }: { content: string; live: boolean; t
 
 function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean }) {
   const text = (zh: string, en: string) => run.uiLocale === 'en-US' ? en : zh
+  const stopped = run.stopReason === 'cancelled'
   const { presentation, errorCode, canResumeOutline, canRestartOutline } = runFailure(run)
   const current = useProjectStore(() => isCurrentSessionRun(run))
   const outline = useResumePlotOutline(run)
   const openConfig = presentation.action === 'open-novel-config' && presentation.actionLabel
   return (
-    <Notice tone="danger" title={presentation.heading}>
-      <p>{presentation.reason}</p>
-      {errorCode && <p className="run-note">{text('错误码：', 'Error code: ')}{errorCode}</p>}
-      {presentation.persistence && <p>{presentation.persistence}</p>}
-      {presentation.guidance && <p>{presentation.guidance}</p>}
+    <Notice tone={stopped ? 'info' : 'danger'} title={stopped ? text('本次运行已中止', 'This run was stopped') : presentation.heading}>
+      {stopped ? <p>{text('已停止后续生成。已保存的内容和已有候选仍保留，可在运行详情中查看。', 'Further generation has stopped. Saved content and existing candidates are retained; see Run details.')}</p>
+        : <>
+          <p>{presentation.reason}</p>
+          {errorCode && <p className="run-note">{text('错误码：', 'Error code: ')}{errorCode}</p>}
+          {presentation.persistence && <p>{presentation.persistence}</p>}
+          {presentation.guidance && <p>{presentation.guidance}</p>}
+        </>}
       {canResumeOutline && (
         <p>{text('已完成的部分已保存为不完整大纲，不会被覆盖；续写会让模型接着上次的末尾写。',
           'The completed part is saved as an incomplete outline and will not be lost; continuing picks up where it stopped.')}</p>

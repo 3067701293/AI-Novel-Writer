@@ -8,6 +8,7 @@ import { useProjectStore } from '../../stores/project-store'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import { runProgress } from '../../stores/navigation/stage-progress'
 import { ProgressRing } from './ProgressRing'
+import { runProgressLabel } from './run/run-activity-format'
 
 const DONE_VISIBLE_MS = 1800
 
@@ -52,7 +53,7 @@ export default function RunCapsule() {
     <button type="button" className="stage-capsule" data-tone={waiting ? 'warn' : undefined} aria-expanded={sheetOpen} onClick={() => toggle(run.id)}>
       <ProgressRing size={18} stroke={2} ratio={percent / 100} />
       <span className="stage-capsule-label">{waiting ? text(`${run.title} · 等你确认`, `${run.title} · needs you`) : step && !run.title.includes(step.name) ? `${run.title} · ${step.name}` : run.title}</span>
-      <b className="stage-capsule-value">{percent}%</b>
+      <b className="stage-capsule-value">{runProgressLabel(run, text, true)}</b>
     </button>
   )
 }

@@ -39,6 +39,8 @@ import { runGlobalDataMigration, activateGlobalData } from './services/global-da
 import { ensureVelaHome } from './utils/config-utils'
 import type { StartupBlockedCode, StartupMigrationNotice } from '../src/shared/startup-contract'
 import { APP_BRAND } from '../src/shared/brand'
+import { sharedProjectService } from './controllers/shared-project-controller'
+import { startSharedProjectServer } from './services/shared-project-server'
 
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -260,6 +262,13 @@ app.whenReady().then(async () => {
   }
   registerIPCHandlers()
   registerMCPHandlers()
+  try {
+    const stop = await startSharedProjectServer(sharedProjectService,
+      path.join(app.getPath('userData'), 'shared-project-service.json'))
+    app.once('will-quit', () => { void stop() })
+  } catch {
+    console.warn('[SharedProject] Local project service could not start; ordinary editing remains available.')
+  }
   startupHasSettled = true
   // 更新功能失败不能阻断作者进入应用；窗口先于更新运行时创建。
   createWindow()

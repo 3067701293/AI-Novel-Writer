@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleDashed, Maximize2, Minimize2, Minus, Search, Settings, Square, X } from 'lucide-react'
+import { Check, ChevronDown, CircleDashed, Maximize2, Minimize2, Minus, PanelBottom, Search, Settings, Square, X } from 'lucide-react'
 import { ipc } from '../../services/ipc-client'
 import { APP_BRAND } from '../../shared/brand'
 import { useEditorStore } from '../../stores/editor-store'
@@ -45,6 +45,7 @@ export default function StageTopBar({ crumbs, library, focus, focusTitle, workMe
   const text = useLocaleStore(s => s.text)
   const projectName = useProjectStore(s => s.currentProject?.name)
   const projectPath = useProjectStore(s => s.currentProject?.path)
+  const consoleOpen = useStageStore(s => Boolean(projectPath && s.runConsole?.projectKey === projectPath))
   const dirty = useEditorStore(s => Boolean(projectPath) && countUnsavedEditorItemsForProject(s.tabs, s.draftLedgers, projectPath!) > 0)
 
   if (focus) {
@@ -92,6 +93,11 @@ export default function StageTopBar({ crumbs, library, focus, focusTitle, workMe
         </button>
       </div>
       <RunCapsule />
+      {!library && projectPath && <Button variant="icon" size="sm" aria-label={text('运行详情', 'Run details')}
+        title={text('展开或收起底部运行详情', 'Toggle run details at the bottom')} aria-pressed={consoleOpen}
+        onClick={() => useStageStore.setState({ runConsole: consoleOpen ? null : { projectKey: projectPath } })}>
+        <PanelBottom size={15} aria-hidden />
+      </Button>}
       {library && (
         <Button variant="icon" size="sm" aria-label={text('设置', 'Settings')} onClick={() => navigate({ kind: 'settings', section: 'llm' })}>
           <Settings size={16} aria-hidden="true" />

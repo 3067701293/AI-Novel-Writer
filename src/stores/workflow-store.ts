@@ -1,5 +1,7 @@
 import { displayedErrorMessage } from '../i18n/app-errors'
 import type { GenerationTransportDiagnostics } from '../shared/generation-contract'
+import type { ChapterWorkProgress } from '../shared/workflow-progress'
+import { useWorkflowTraceStore } from './workflow-trace-store'
 import type { CharacterProposalBatch } from '../shared/character-proposal'
 import { createCharacterProposalChoices, type CharacterProposalChoices } from '../services/character-proposal-choices'
 import { create } from 'zustand'
@@ -69,7 +71,8 @@ export interface WorkflowStep {
   failureCode?: WorkflowFailureCode
   /** Safe structured byte attribution for a prompt-budget preflight failure. */
   promptBudgetReport?: PromptBudgetReport
-  generationActivity?: { operation: string; diagnostics?: GenerationTransportDiagnostics }
+  generationActivity?: { operation: string; purpose?: string; diagnostics?: GenerationTransportDiagnostics }
+  workProgress?: ChapterWorkProgress
   startedAt?: string
   completedAt?: string
   logs: string[]
@@ -106,6 +109,8 @@ export interface WorkflowRun {
   type: WorkflowType
   title: string
   status: WorkflowStatus
+  /** Display a requested stop separately while preserving the legacy non-success terminal status. */
+  stopReason?: 'cancelled'
   steps: WorkflowStep[]
   currentStepIndex: number
   createdAt: string
@@ -177,12 +182,13 @@ export interface WorkflowContext {
 /** 步骤回调 */
 export interface StepCallbacks {
   /** 追加日志 */
-  log: (message: string) => void
+  log: (message: string, options?: { milestone?: boolean }) => void
   /** 更新进度 (0-100) */
   setProgress: (progress: number) => void
   /** 保存本步骤最近一次模型调用的安全提示词预算摘要。 */
   setPromptBudgetReport?: (report: PromptBudgetReport) => void
   setGenerationActivity?: (activity: NonNullable<WorkflowStep['generationActivity']>) => void
+  setWorkProgress?: (progress: ChapterWorkProgress) => void
   /** 流式文本追加 */
   appendText: (text: string) => void
   /** 用一份安全的临时或终态文本替换当前步骤输出。 */
@@ -560,6 +566,8 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       })),
     }
 
+    useWorkflowTraceStore.getState().record(run)
+
     // 添加到活跃列表
     set(s => {
       const newRuns = [...s.activeRuns, run]
@@ -740,6 +748,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       // 标记当前步骤为运行中
       updateStepById(set, run.id, i, { status: 'running', startedAt: new Date().toISOString() })
       updateRunById(set, run.id, { currentStepIndex: i })
+      useWorkflowTraceStore.getState().record(run, { at: Date.now(), kind: 'step', message: definition.steps[i].name })
       get().addLog('info', uiText(
         context.uiLocale,
         `[执行] [${definition.title}] 步骤: ${stepDef.name}`,
@@ -749,12 +758,20 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       // 创建步骤回调
       let promptBudgetAttemptCount = 0
       const callbacks: StepCallbacks = {
-        log: (message) => {
+        log: (message, options) => {
           appendStepLogById(set, run.id, i, message)
+          useWorkflowTraceStore.getState().record(run, { at: Date.now(), kind: options?.milestone ? 'step' : 'log', message })
           get().addLog('info', `  ${message}`, context.uiLocale)
         },
         setGenerationActivity: (generationActivity) => {
           updateStepById(set, run.id, i, { generationActivity })
+          const current = get().activeRuns.find(candidate => candidate.id === run.id)
+          if (current) useWorkflowTraceStore.getState().activity(current, definition.steps[i].name, generationActivity.diagnostics)
+        },
+        setWorkProgress: progress => {
+          updateStepById(set, run.id, i, { workProgress: progress })
+          const current = get().activeRuns.find(candidate => candidate.id === run.id)
+          if (current) useWorkflowTraceStore.getState().progress(current, progress)
         },
         setProgress: (progress) => {
           updateStepById(set, run.id, i, { progress })
@@ -809,6 +826,10 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
           progress: 100,
           result: result || get().activeRuns.find(r => r.id === run.id)?.steps[i].result,
         })
+        const completedStep = get().activeRuns.find(candidate => candidate.id === run.id)?.steps[i]
+        if (completedStep?.result) useWorkflowTraceStore.getState().preview(run, completedStep.result, false)
+        useWorkflowTraceStore.getState().record(run, { at: Date.now(), kind: 'step',
+          message: uiText(context.uiLocale, `${stepDef.name}：本步骤已完成`, `${stepDef.name}: step complete`) })
         get().addLog('info', uiText(
           context.uiLocale,
           `[完成] [${definition.title}] 步骤: ${stepDef.name}`,
@@ -822,6 +843,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         const failureCode = getBoundedCompletionFailureCode(error)
           ?? promptBudgetFailure?.failureCode
         const errorCode = errorCodeFromUnknown(error)
+        useWorkflowTraceStore.getState().record(run, { at: Date.now(), kind: 'step', message: errorMsg })
         updateStepById(set, run.id, i, {
           status: 'failed',
           error: errorMsg,
@@ -852,10 +874,12 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     let finalRun = get().activeRuns.find(r => r.id === run.id)
     if (finalRun?.status === 'cancelling' || context.cancelled) {
       const finalizeCancellation = cancelBoundaryHooks.get(run.id)
+      let cancellationBoundarySaved = true
       if (finalizeCancellation) {
         try {
           await finalizeCancellation(context)
         } catch (error) {
+          cancellationBoundarySaved = false
           get().addLog('error', uiText(
             context.uiLocale,
             `[取消失败] 工作流「${definition.title}」未能持久化安全边界：${displayedErrorMessage(context.uiLocale, error)}`,
@@ -865,6 +889,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       }
       updateRunById(set, run.id, {
         status: 'failed',
+        stopReason: cancellationBoundarySaved ? 'cancelled' : undefined,
         error: uiText(context.uiLocale, '工作流已取消', 'Workflow was cancelled.'),
         completedAt: new Date().toISOString(),
       })
@@ -894,6 +919,15 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         `[Completed] Workflow "${definition.title}" completed`,
       ), context.uiLocale)
 
+      if (context.mainGenerationRootHandle && context.projectSession) {
+        try {
+          const { ipc } = await import('../services/ipc-client')
+          await ipc.invokeWithProjectSession(context.projectSession, 'generation:relay-workflow-finished', {
+            handle: context.mainGenerationRootHandle, status: 'completed',
+          })
+        } catch { /* Relay availability does not undo a saved desktop result. */ }
+      }
+
       // 同步广播，并且必须发生在 activeRuns 清理之前。
       // 消费者可用 runId/projectPath 精确识别本次完成，且不会因动态 import 延迟丢失事件。
       globalEventBus.emit('WORKFLOW_COMPLETE', {
@@ -922,7 +956,21 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       }
     }
 
+    if (finalRun?.status === 'failed' && context.mainGenerationRootHandle && context.projectSession) {
+      try {
+        const { ipc } = await import('../services/ipc-client')
+        await ipc.invokeWithProjectSession(context.projectSession, 'generation:relay-workflow-finished', {
+          handle: context.mainGenerationRootHandle, status: context.cancelled ? 'cancelled' : 'failed',
+        })
+      } catch { /* A stale project session must never send another project's completion. */ }
+    }
+
     // 从活跃列表移除，存入历史
+    const tracedRun = get().activeRuns.find(candidate => candidate.id === run.id)
+    if (tracedRun) {
+      useWorkflowTraceStore.getState().record(tracedRun, { at: Date.now(), kind: 'status', message: tracedRun.stopReason ?? tracedRun.status })
+      useWorkflowTraceStore.getState().flush()
+    }
     set(s => {
       const completedRun = s.activeRuns.find(r => r.id === run.id)
       const newRuns = s.activeRuns.filter(r => r.id !== run.id)

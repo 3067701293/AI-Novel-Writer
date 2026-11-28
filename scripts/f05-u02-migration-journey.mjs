@@ -25,7 +25,7 @@ const runId = randomUUID()
 const root = path.join(repository, '.runtime', '.cache', 'f05-u02-migration', runId)
 assert(process.env.LOCALAPPDATA, 'F05 U02 needs LOCALAPPDATA for short isolated SQLite paths')
 const scratchRoot = path.join(process.env.LOCALAPPDATA, 'VibeCodingScratch', 'AI-Novel', `u02-${runId.slice(0, 8)}`)
-const appearanceKey = 'ai-novel-writer-appearance-v3'
+const appearanceKey = 'ai-novel-writer-appearance-v4'
 const previousKey = 'ai-novel-writer-appearance'
 const themeKey = 'ai-novel-writer-theme'
 const shellKey = 'ai-novel-writer-ui-version'
@@ -64,7 +64,7 @@ async function launch(roots) {
   } catch (error) { await app.close(); throw error }
 }
 
-/** v3 外观偏好（解析后）与三个旧键的原始字节。 */
+/** v4 外观偏好（解析后）与三个旧键的原始字节。 */
 async function stored(page) {
   return page.evaluate(keys => ({
     appearance: JSON.parse(localStorage.getItem(keys.appearanceKey)),
@@ -274,7 +274,7 @@ async function main() {
     const fresh = await launch(profile('fresh-default'))
     try {
       const state = await stored(fresh.page)
-      assert.deepEqual(state.appearance, { schemaVersion: 3, revision: 1, colorTheme: 'light', zoom: 1, writingFont: 'lxgw-wenkai',
+      assert.deepEqual(state.appearance, { schemaVersion: 4, revision: 1, colorTheme: 'light', zoom: 1, writingFont: 'lxgw-wenkai',
         uiFont: 'noto-sans-sc', origin: 'legacy-import', legacyImportCompleted: true })
       assert.equal(state.previous, null)
       assert.equal(state.theme, null)
@@ -285,7 +285,7 @@ async function main() {
       await stage.modelMissingNotice(fresh.page).waitFor({ state: 'visible' })
       screenshots.fresh = path.join(root, 'rd10-fresh.png')
       await windowShot(fresh.app, screenshots.fresh)
-      pass('fresh-default-stage', 'U02.A02', 'A fresh installed profile opens the empty light paper-ink library and writes only the v3 profile', 'fresh-to-stage')
+      pass('fresh-default-stage', 'U02.A02', 'A fresh installed profile opens the empty light paper-ink library and writes only the v4 profile', 'fresh-to-stage')
     } finally { await fresh.app.close() }
 
     // RD-10 之前的外观偏好（v1 带 writer、v2 带 classic）加旧图片皮肤：星空迁为深色，纸面迁为浅色，皮肤不再生效，旧键与旧清单原样保留。
@@ -307,7 +307,7 @@ async function main() {
         }, { appearanceKey, previousKey, previousRaw })
       } finally { await session.app.close() }
       const { shellPreference: _dropped, colorTheme: _oldTheme, ...carried } = scenario.previous
-      const expected = { ...carried, schemaVersion: 3, colorTheme: scenario.theme }
+      const expected = { ...carried, schemaVersion: 4, colorTheme: scenario.theme }
       session = await launch(roots)
       try {
         const state = await stored(session.page)
@@ -349,7 +349,7 @@ async function main() {
         }, { appearanceKey, previousKey, themeKey, shellKey, themeRaw, legacyShell })
       } finally { await session.app.close() }
       const source = prepareLegacyProject(name)
-      const expected = { schemaVersion: 3, revision: 1, colorTheme: 'dark', zoom: 1.2, writingFont: 'noto-serif-sc', uiFont: 'inter',
+      const expected = { schemaVersion: 4, revision: 1, colorTheme: 'dark', zoom: 1.2, writingFont: 'noto-serif-sc', uiFont: 'inter',
         origin: 'legacy-import', legacyImportCompleted: true, legacyFontDefaultsVersion: 0 }
       session = await launch(roots)
       try {
@@ -361,7 +361,7 @@ async function main() {
         await assertOpenStage(session.page, 'dark')
         assertSkinManifestRetained(roots, manifest)
         steps.push({ stepId: `${name}-legacy-converted`, phase: 'migration-intermediate', outcome: 'PASS',
-          assertion: `Startup converted the ${name} legacy theme and shell keys into the dark v3 profile without changing their bytes; the old anime skin is no longer applied` })
+          assertion: `Startup converted the ${name} legacy theme and shell keys into the dark v4 profile without changing their bytes; the old anime skin is no longer applied` })
       } finally { await session.app.close() }
       session = await launch(roots)
       try {

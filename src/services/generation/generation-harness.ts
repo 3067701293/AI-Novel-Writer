@@ -5,7 +5,7 @@ import type {
   TokenUsage,
 } from '../../shared/ipc-channels'
 import type { CreativeStrategy, GenerationReasoningStage } from '../../shared/reasoning-types'
-import { isTerminalProviderFailure } from '../../shared/generation-contract'
+import { isTerminalProviderFailure, type TerminalProviderFailureCode } from '../../shared/generation-contract'
 
 export type GenerationOutput = 'visible-text' | 'structured-data'
 
@@ -184,7 +184,7 @@ export interface GenerationAttemptReceipt {
   }
   finishReason: LLMFinishReason
   /** Main-normalized failure category; never provider response text. */
-  failureCode?: 'GENERATION_PROVIDER_FAILED' | 'NETWORK_ERROR' | 'ROOT_BUDGET_EXHAUSTED' | 'GENERATION_STORAGE_FAILED' | 'GENERATION_CONTEXT_LENGTH_EXCEEDED'
+  failureCode?: 'GENERATION_PROVIDER_FAILED' | 'NETWORK_ERROR' | 'ROOT_BUDGET_EXHAUSTED' | 'GENERATION_STORAGE_FAILED' | TerminalProviderFailureCode
   usage?: TokenUsage
   promptBudget?: PromptBudgetReport
 }
@@ -193,7 +193,7 @@ export { isTerminalProviderFailure }
 
 /** Its message is the registered code, so every failure view can explain it; the receipt keeps the dispatched call on record. */
 export class TerminalProviderFailureError extends Error {
-  constructor(readonly code: 'GENERATION_CONTEXT_LENGTH_EXCEEDED', readonly receipt: GenerationAttemptReceipt) {
+  constructor(readonly code: TerminalProviderFailureCode, readonly receipt: GenerationAttemptReceipt) {
     super(code)
     this.name = 'TerminalProviderFailureError'
   }

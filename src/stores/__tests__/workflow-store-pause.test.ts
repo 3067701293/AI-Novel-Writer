@@ -395,6 +395,7 @@ describe('workflow pause at a safe step boundary', () => {
     await completion
 
     expect(useWorkflowStore.getState().history[0]?.error).toBe('Workflow was cancelled.')
+    expect(useWorkflowStore.getState().history[0]?.stopReason).toBe('cancelled')
     const messages = useWorkflowStore.getState().globalLogs.map(entry => entry.message).join('\n')
     expect(messages).toContain('[Cancel requested] Waiting for the current operation to exit safely')
     expect(messages).toContain('[Failed] [Frozen cancellation copy] Step: Draft — Workflow was cancelled.')

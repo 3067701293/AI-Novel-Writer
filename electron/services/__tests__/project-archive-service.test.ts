@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { closeProjectDatabase, createProjectDatabase, initProjectDatabase } from '../../database'
 import { BlueprintRepository } from '../../repositories/blueprint-repository'
 import { initializeLegacyBaselineSchema } from '../../migrations/baseline-schema'
-import { getDesktopMigrationRegistry } from '../../migrations/desktop-registry'
+import { CURRENT_DESKTOP_SCHEMA_VERSION, getDesktopMigrationRegistry } from '../../migrations/desktop-registry'
 import { migrateSchema } from '../../migrations/runner'
 import { SqliteSchemaAdapter } from '../../migrations/sqlite-schema-adapter'
 import { verifyM03ReviewCycle, canonicalM03FindingSetHash } from '../../migrations/m03-review-cycle'
@@ -16,7 +16,8 @@ import { createCanonicalProjectManifest } from '../../../src/shared/project-form
 import { buildReviewGenerationReport } from '../../../src/shared/review-generation-report'
 import type { ReviewCycleRecheckContext } from '../../../src/shared/review-cycle'
 import type { GenerationTransportDiagnostics } from '../../../src/shared/generation-contract'
-import { extractPortableProjectArchive } from '../portable-project-archive'
+import { extractPortableProjectArchive, writePortableProjectArchive } from '../portable-project-archive'
+import { createPortableTransferAuthority, serializePortableTransferAuthority } from '../portable-transfer-authority'
 import { restorePortableProject } from '../project-restore-service'
 import { readPortableRuntimeFreeze } from '../portable-runtime-freeze'
 import { ReviewRevisionGeneration } from '../review-revision-generation'
@@ -319,6 +320,47 @@ afterEach(() => {
 })
 
 describe('portable project export service', { timeout: 20_000 }, () => {
+  it('restores an actual schema7 archive and opens it through M07 without losing finalized prose', async () => {
+    const f = fixture(), seeded = seedProject(f)
+    await exportPortableProject(input(f))
+    const extracted = await extract(f), manifest = extracted.manifest
+    const databaseEntry = manifest.entries.find(entry => entry.disposition === 'portable-database')!
+    const transferEntry = manifest.entries.find(entry => entry.disposition === 'transfer-receipt')!
+    const databasePath = path.join(extracted.stagingPath, databaseEntry.path)
+    const old = new Database(databasePath)
+    old.exec('DROP TABLE shared_project_changes')
+    old.pragma('user_version=7')
+    old.close()
+    const database = new Database(databasePath, { readonly: true })
+    let authority
+    try {
+      authority = createPortableTransferAuthority({ database, originProjectId: manifest.originProjectId,
+        snapshotGeneration: manifest.snapshotGeneration, portableDatabaseSha256: hash(fs.readFileSync(databasePath)) })
+    } finally { database.close() }
+    authority.sourceSchemaVersion = 7
+    fs.writeFileSync(path.join(extracted.stagingPath, transferEntry.path), serializePortableTransferAuthority(authority))
+    const entries = manifest.entries.map(entry => {
+      const bytes = fs.readFileSync(path.join(extracted.stagingPath, entry.path))
+      return { ...entry, byteSize: bytes.length, sha256: hash(bytes) }
+    })
+    const total = entries.reduce((sum, entry) => sum + entry.byteSize, 0)
+    const archivePath = path.join(f.base, 'schema7.ainovel')
+    await writePortableProjectArchive({ targetPath: archivePath,
+      manifest: { ...manifest, sourceSchemaVersion: 7, entries, declaredUncompressedBytes: total,
+        declaredCompressedBytes: total, transferReceiptIds: [authority.receiptId] },
+      sources: entries.map(entry => ({ entry, sourcePath: path.join(extracted.stagingPath, entry.path) })),
+    })
+    const targetProjectRoot = path.join(f.base, 'restored-schema7')
+    await restorePortableProject({ archivePath, targetProjectRoot })
+    initProjectDatabase(targetProjectRoot)
+    const restored = new Database(path.join(targetProjectRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      expect(restored.pragma('user_version', { simple: true })).toBe(CURRENT_DESKTOP_SCHEMA_VERSION)
+      expect(restored.prepare('SELECT body FROM contents WHERE id=1').pluck().get()).toBe(seeded.body)
+      expect(restored.prepare('SELECT * FROM shared_project_changes').all()).toEqual([])
+    } finally { restored.close() }
+  })
+
   it('preserves admitted predecessor, recheck goals and state-update raw values without admitting unknown fields', async () => {
     const material = { draftId: 10, chapterNumber: 1, chapterTitle: '', content: '前驱正文',
       identity: { projectId: 'project', sourceId: 'candidate:10', revision: 1, contentHash: hash('前驱正文'), provenance: 'generated' } }
@@ -610,7 +652,7 @@ describe('portable project export service', { timeout: 20_000 }, () => {
       originProjectId: f.projectId,
       snapshotGeneration: 'generation-test-1',
       requiresRuntimeFreezeGuard: true,
-      sourceEvidence: { schemaVersion: 7, tableCount: 51, fieldCount: 481 },
+      sourceEvidence: { schemaVersion: CURRENT_DESKTOP_SCHEMA_VERSION, tableCount: 52, fieldCount: 488 },
     })
     expect(contextCalls).toEqual(['lease-current', 'lease-current', 'lease-current'])
     expect(fs.readFileSync(f.databasePath)).toEqual(before)
@@ -637,7 +679,7 @@ describe('portable project export service', { timeout: 20_000 }, () => {
     })
     const portable = new Database(path.join(unpacked.stagingPath, 'project.db'), { readonly: true })
     try {
-      expect(portable.pragma('user_version', { simple: true })).toBe(7)
+      expect(portable.pragma('user_version', { simple: true })).toBe(CURRENT_DESKTOP_SCHEMA_VERSION)
       expect(portable.prepare('SELECT COUNT(*) FROM review_cycle_merges').pluck().get()).toBe(0)
       expect(portable.prepare('SELECT body FROM contents WHERE id=1').pluck().get()).toBe(seeded.body)
       expect(portable.prepare('SELECT relation FROM character_relationships').pluck().get()).toBe('盟友')
@@ -670,14 +712,14 @@ describe('portable project export service', { timeout: 20_000 }, () => {
     const before = fs.readFileSync(f.databasePath)
 
     const receipt = await exportPortableProject(input(f))
-    expect(receipt.sourceEvidence).toMatchObject({ schemaVersion: 7, tableCount: 51, fieldCount: 482 })
+    expect(receipt.sourceEvidence).toMatchObject({ schemaVersion: CURRENT_DESKTOP_SCHEMA_VERSION, tableCount: 52, fieldCount: 489 })
     const targetProjectRoot = path.join(f.base, 'restored-donor')
     await restorePortableProject({ archivePath: f.target, targetProjectRoot })
 
     const restoredStorage = path.join(targetProjectRoot, '.ai-novel')
     const restored = new Database(path.join(restoredStorage, 'project.db'), { readonly: true })
     try {
-      expect(restored.pragma('user_version', { simple: true })).toBe(7)
+      expect(restored.pragma('user_version', { simple: true })).toBe(CURRENT_DESKTOP_SCHEMA_VERSION)
       expect(restored.prepare('SELECT avatar FROM characters').pluck().all()).toEqual(['', ''])
       expect(restored.prepare('SELECT body FROM contents WHERE id=1').pluck().get()).toBe(seeded.body)
       const avatarPath = restored.prepare('SELECT relative_path FROM character_avatar_assets').pluck().get() as string

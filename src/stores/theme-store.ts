@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { useAppearanceStore, type AppearanceStore } from './appearance-bootstrap'
+import { subscribeSystemColorTheme, systemColorTheme, useAppearanceStore, type AppearanceStore } from './appearance-bootstrap'
 import { ipc } from '../services/ipc-client'
-import type { ColorTheme } from '../shared/appearance-profile'
+import type { AppearanceTheme, ColorTheme } from '../shared/appearance-profile'
 
 /** 纸墨只有浅色与深色两套。 */
 export type Theme = ColorTheme
@@ -96,7 +96,7 @@ const BASE_FONT_SIZE = 14 as const
 
 interface ThemeState {
   /** 用户选择的主题 */
-  theme: Theme
+  theme: AppearanceTheme
   /** 当前应用到界面的主题，外观偏好载入之前是浅色 */
   resolvedTheme: Theme
   /** 当前缩放级别（1.0 = 100%） */
@@ -106,7 +106,7 @@ interface ThemeState {
   /** 当前界面字体（UI 全局 → --font-sans） */
   uiFont: FontId
   /** 设置主题 */
-  setTheme: (theme: Theme) => void
+  setTheme: (theme: AppearanceTheme) => void
   /** 初始化主题监听 */
   initTheme: () => void
   /** 放大 */
@@ -125,6 +125,7 @@ interface ThemeState {
 
 /** Legacy-facing projection only; appearance-bootstrap owns all persistence. */
 export function createThemeStore(appearance: AppearanceStore = useAppearanceStore) {
+  let stopSystemTheme: (() => void) | undefined
   const store = create<ThemeState>()((set, get) => ({
     theme: 'light', resolvedTheme: 'light', zoom: 1, writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc',
     setTheme: theme => { appearance.getState().update({ colorTheme: theme }) },
@@ -132,9 +133,20 @@ export function createThemeStore(appearance: AppearanceStore = useAppearanceStor
       const state = appearance.getState()
       if (state.phase !== 'migrated' || !state.profile) return
       const profile = state.profile
-      set({ theme: profile.colorTheme, resolvedTheme: profile.colorTheme, zoom: profile.zoom,
+      if (profile.colorTheme === 'system' && !stopSystemTheme) {
+        stopSystemTheme = subscribeSystemColorTheme(() => {
+          const resolvedTheme = systemColorTheme()
+          set({ resolvedTheme })
+          applyTheme(resolvedTheme)
+        })
+      } else if (profile.colorTheme !== 'system' && stopSystemTheme) {
+        stopSystemTheme()
+        stopSystemTheme = undefined
+      }
+      const resolvedTheme = profile.colorTheme === 'system' ? systemColorTheme() : profile.colorTheme
+      set({ theme: profile.colorTheme, resolvedTheme, zoom: profile.zoom,
         writingFont: profile.writingFont, uiFont: profile.uiFont })
-      applyTheme(profile.colorTheme)
+      applyTheme(resolvedTheme)
       applyZoom(profile.zoom)
       applyWritingFont(profile.writingFont)
       applyUiFont(profile.uiFont)

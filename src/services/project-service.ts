@@ -20,6 +20,8 @@ import { useDraftStore } from '../stores/draft-store'
 import { useEditorStore } from '../stores/editor-store'
 import { useWorkflowStore } from '../stores/workflow-store'
 import { useLocaleStore } from '../stores/locale-store'
+import { ipc } from './ipc-client'
+import { subscribeSharedProjectChanges } from './shared-project-refresh'
 import { displayedErrorMessage, englishWithReason } from '../i18n/app-errors'
 import {
   projectSessionContextFromProject,
@@ -77,6 +79,7 @@ export function initProjectService(): void {
   const text = useLocaleStore.getState().text
   // 防止重复初始化
   if (disposers.length > 0) return
+  if (ipc.isElectron) disposers.push(subscribeSharedProjectChanges())
 
   // === 监听 EventBus 事件 ===
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CircleCheck, CircleX } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleX, Pause } from 'lucide-react'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore, type RunSheetTab, type StageSheet } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -54,6 +54,9 @@ export default function RunSheet({ sheet }: { sheet: Extract<StageSheet, { kind:
         style: 'segmented',
       }}
     >
+      <Button variant="text" size="sm" className="run-console-entry" onClick={() => {
+        if (projectPath) useStageStore.setState({ runConsole: { projectKey: projectPath, ...(sheet.runId ? { runId: sheet.runId } : {}) } })
+      }}>{text('打开运行详情与本地记录', 'Open run details and local records')}</Button>
       {tab === 'active' && <ActiveRuns runs={active} last={history[0]} recovery={recovery} focusRunId={sheet.runId} hasHistory={history.length > 0} text={text} />}
       {tab === 'history' && <RunHistory key={sheet.runId} runs={history} focusRunId={sheet.runId} text={text} />}
       {tab === 'diagnostics' && <RunDiagnostics />}
@@ -93,8 +96,9 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
   )
 }
 
-function HistoryIcon({ status }: { status: WorkflowRun['status'] }) {
-  return status === 'completed'
+function HistoryIcon({ run }: { run: WorkflowRun }) {
+  if (run.stopReason === 'cancelled') return <Pause className="run-step-icon" data-tone="todo" size={16} aria-hidden />
+  return run.status === 'completed'
     ? <CircleCheck className="run-step-icon" data-tone="ok" size={16} aria-hidden />
     : <CircleX className="run-step-icon" data-tone="danger" size={16} aria-hidden />
 }
@@ -125,10 +129,11 @@ function RunHistory({ runs, focusRunId, text }: { runs: WorkflowRun[]; focusRunI
         return (
           <li key={run.id} ref={open ? focused : undefined} className="run-history-item" data-open={open || undefined}>
             <button type="button" className="run-history-row pi-focusable" aria-expanded={open} onClick={() => setOpenId(open ? undefined : run.id)}>
-              <HistoryIcon status={run.status} />
+              <HistoryIcon run={run} />
               <span className="run-history-title">{run.title}</span>
               <span className="run-history-meta">
-                <span className="run-visually-hidden">{run.status === 'completed' ? text('已完成，', 'Complete, ') : text('未完成，', 'Did not finish, ')}</span>
+                {run.stopReason === 'cancelled' ? <>{text('已中止', 'Stopped')} · </>
+                  : <span className="run-visually-hidden">{run.status === 'completed' ? text('已完成，', 'Complete, ') : text('未完成，', 'Did not finish, ')}</span>}
                 {done}/{run.steps.length} · {clockTime(run.createdAt, locale)}
               </span>
               <ChevronRight className="run-step-chevron" size={14} aria-hidden />

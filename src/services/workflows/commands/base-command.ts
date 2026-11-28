@@ -439,7 +439,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
         'The generation call context does not match the current command execution.',
       ))
     }
-    if (options?.writingSkillStage !== 'review') callbacks.setProgress(10)
     try {
       const writingSkillStage = options?.writingSkillStage
       const baseTask: GenerationTask = {
@@ -468,7 +467,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       this.assertNotCancelled(context)
       const content = this.stripThinkingTags(outcome.content)
       if (!execution.mainOwned) callbacks.appendText(content)
-      if (options?.writingSkillStage !== 'review') callbacks.setProgress(90)
       return {
         content,
         finishReason: outcome.finishReason,

@@ -275,19 +275,21 @@ async function launch({ roots, appRoot, fakeModelPort, diagnostics, failureBase,
 const invoke = (page, channel, ...args) =>
   page.evaluate(({ channel, args }) => window.aiNovelAPI.invoke(channel, ...args), { channel, args })
 
+const APPEARANCE_V4_KEY = 'ai-novel-writer-appearance-v4'
 const APPEARANCE_V3_KEY = 'ai-novel-writer-appearance-v3'
 const APPEARANCE_PREVIOUS_KEY = 'ai-novel-writer-appearance'
 
 /**
- * 外观写到被测构建在读的那个键。RD-10 起只有 v3 键（只有浅色与深色，没有外壳偏好）；
+ * 外观写到被测构建在读的那个键。新外壳使用 v4 或 v3 键；
  * trunk 只有旧键，主题与外壳在同一次写入里改，shell 为 null 时不碰外壳偏好，版本号与它的 serializeAppearanceProfile 一致：
  * 只有新外壳写 v2，其余写 v1。两个键都还没有时返回 null。
  */
 export function appearanceWrite(stored, { theme, shell }) {
-  if (stored.v3 !== null) {
+  if (stored.v4 != null || stored.v3 != null) {
     if (shell === 'writer') throw new Error('被测构建只有纸墨外壳，不能选 --shell writer')
-    const current = JSON.parse(stored.v3)
-    return { key: APPEARANCE_V3_KEY, value: { ...current, colorTheme: theme, revision: current.revision + 1, origin: 'author' } }
+    const current = JSON.parse(stored.v4 ?? stored.v3)
+    return { key: stored.v4 != null ? APPEARANCE_V4_KEY : APPEARANCE_V3_KEY,
+      value: { ...current, colorTheme: theme, revision: current.revision + 1, origin: 'author' } }
   }
   if (stored.previous === null) return null
   const current = JSON.parse(stored.previous)
@@ -331,9 +333,9 @@ async function sampleIdleMemory(app) {
 
 /** 改主题（trunk 上连同外壳偏好）后重载一次。 */
 async function applyAppearance(page, appearance) {
-  const keys = { v3: APPEARANCE_V3_KEY, previous: APPEARANCE_PREVIOUS_KEY }
-  await page.waitForFunction(({ v3, previous }) => localStorage.getItem(v3) !== null || localStorage.getItem(previous) !== null, keys, { timeout: TIMEOUT })
-  const stored = await page.evaluate(({ v3, previous }) => ({ v3: localStorage.getItem(v3), previous: localStorage.getItem(previous) }), keys)
+  const keys = { v4: APPEARANCE_V4_KEY, v3: APPEARANCE_V3_KEY, previous: APPEARANCE_PREVIOUS_KEY }
+  await page.waitForFunction(({ v4, v3, previous }) => localStorage.getItem(v4) !== null || localStorage.getItem(v3) !== null || localStorage.getItem(previous) !== null, keys, { timeout: TIMEOUT })
+  const stored = await page.evaluate(({ v4, v3, previous }) => ({ v4: localStorage.getItem(v4), v3: localStorage.getItem(v3), previous: localStorage.getItem(previous) }), keys)
   const write = appearanceWrite(stored, appearance)
   await page.evaluate(({ key, value }) => localStorage.setItem(key, JSON.stringify(value)), write)
   await page.reload()

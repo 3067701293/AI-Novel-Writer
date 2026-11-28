@@ -2160,6 +2160,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       `[Additional frozen author configuration; preserve all hard requirements]\n${JSON.stringify(additionalConfig)}`)] : [])].join('\n\n')
     const partial = (context.data.partial as PartialArchData) || await loadPartialData(expectedProjectPath, session)
     const factsFingerprint = synopsisInputsFingerprint(sourceExpected, guidance, initial.range, template)
+    const chapterStarts = new Map<number, number>()
     const saveNavigation = async (outline: PlotOutlineProgress, complete = false) => {
       partial.synopsis_protocol = PLOT_OUTLINE_PROTOCOL
       partial.synopsis_generation_handle = handle
@@ -2176,6 +2177,14 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       else delete partial.synopsis_result
       context.data.partial = partial
       await savePartialData(expectedProjectPath, partial, session, text('保存情节大纲检查点', 'Save plot-outline navigation'))
+      const total = outline.range.to - outline.range.from + 1
+      const completed = outline.cursor.kind === 'complete' ? total : Math.max(0, outline.cursor.chapterNumber - outline.range.from)
+      const current = outline.cursor.kind === 'complete' ? undefined : outline.cursor.chapterNumber
+      if (current !== undefined && !chapterStarts.has(current)) chapterStarts.set(current, Date.now())
+      callbacks.setWorkProgress?.({ ...outline.range, completed,
+        ...(current === undefined ? {} : { current, currentStartedAt: chapterStarts.get(current) }),
+        phase: complete ? 'complete' : outline.cursor.kind === 'complete' ? 'saving'
+          : outline.cursor.kind === 'accept' ? 'validating' : 'generating' })
     }
     const stopped = (cursor: Extract<PlotOutlineProgress['cursor'], { kind: 'stopped' }>) => cursor.reason === 'source-invalid'
       ? new Error(plotOutlineSourceInvalidText(sourceExpected.synopsis, workflowUiLocale(context)))
@@ -2222,6 +2231,8 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       if (!current.plotOutline) throw new Error('GENERATION_PLOT_OUTLINE_SOURCE_INVALID')
       outline = current.plotOutline
       await saveNavigation(outline)
+      if (cursor.kind === 'accept') callbacks.log(text(`第 ${cursor.chapterNumber} 章已通过校验，检查点已保存。`,
+        `Chapter ${cursor.chapterNumber} passed validation; its checkpoint was saved.`), { milestone: true })
     }
     this.assertNotCancelled(context)
     assertArchitectureProjectSessionCurrent(session, context)
@@ -2242,7 +2253,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
     await saveNavigation(outline, true)
     const { globalEventBus } = await import('../../../shared/event-bus')
     globalEventBus.emit('ARCH_FILE_UPDATED', { fileName: 'synopsis.md', projectPath: expectedProjectPath, projectSession: session, runId: context.runId })
-    callbacks.log(text(`第 ${outline.range.from}–${outline.range.to} 章大纲已完整保存。`, `The complete outline for chapters ${outline.range.from}-${outline.range.to} was saved.`))
+    callbacks.log(text(`第 ${outline.range.from}–${outline.range.to} 章大纲已完整保存。`, `The complete outline for chapters ${outline.range.from}-${outline.range.to} was saved.`), { milestone: true })
     return synopsis
   }
 

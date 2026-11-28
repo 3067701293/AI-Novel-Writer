@@ -68,3 +68,10 @@ tailwind.config.js.bak
 
 # 浏览器测试失败时生成的截图，不入库
 __screenshots__/
+
+# 本机私有资料与测试作品，不入库
+/userbooks/
+/books/
+
+# 构建脚本从 darwin-safe-file-system.m 编译出的二进制
+/electron/security/darwin-safe-file-system

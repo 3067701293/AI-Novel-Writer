@@ -424,6 +424,7 @@ interface ProjectState {
   saveProject: (expectedProjectSession?: ProjectSessionContext) => Promise<boolean>
   /** 更新小说配置 */
   updateNovelConfig: (config: Partial<NovelConfig>, expectedProjectSession?: ProjectSessionContext) => void
+  adoptRemoteNovelConfig: (config: NovelConfig, projectSession: ProjectSessionContext) => void
   /**
    * 主进程已经写进库的设定字段，发布到界面并记为已保存。
    * keepUnsavedEdits：作者在设定页改过、还没保存的字段保持作者的值（仍算未保存）；否则一律换成库里的值。
@@ -988,6 +989,15 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     }
     set({ currentProject: { ...project, novelConfig: next } })
     persistConfigDraftLedger(settleProjectEditorSave(ledger, project.path, { ...base, ...saved }, next))
+  },
+
+  adoptRemoteNovelConfig: (config, projectSession) => {
+    const project = get().currentProject
+    if (!project || !sameProjectSessionContext(projectSession, projectSessionContextFromProject(project))) return
+    const ledger = readConfigDraftLedger()
+    const restored = rebaseProjectEditorDraft(ledger, project.path, config, mergeObjectDraftWithRemote)
+    set({ currentProject: { ...project, novelConfig: restored.value } })
+    if (getProjectEditorDraft(ledger, project.path)) persistConfigDraftLedger(restored.ledger)
   },
 
   updateNovelConfig: (config, expectedProjectSession) => {

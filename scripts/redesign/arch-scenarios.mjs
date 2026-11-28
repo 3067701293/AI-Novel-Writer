@@ -266,7 +266,140 @@ async function stallOutlineBatchAndChangeModel(context, to) {
   return runSheet.anyCard(page).filter({ hasText: /^上一次运行/ })
 }
 
+async function startRelayOutline(context) {
+    const { page, fake } = context
+    fake.replyRelayProgress({ quietMs: 130_000, previewChars: 100 })
+    assert.equal((await context.invoke(page, 'llm:save-model', { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/codex/v1` })).success, true)
+    await openArchitecture(page)
+    await arch.primary(page).click(); await arch.dialog(page).waitFor()
+    await arch.selectOnly(page, ['synopsis']); await arch.setRange(page, 1, 3)
+    fake.gate.hold(); await arch.startGenerate(page)
+    await runSheet.waitUntilOpen(page)
+    const card = runSheet.anyCard(page).filter({ hasText: '生成故事架构' }).first()
+    await card.locator('.run-quiet').waitFor({ state: 'visible', timeout: 20_000 })
+    await page.waitForFunction(() => document.querySelector('.run-card .run-activity-times dd')?.textContent !== '0 秒', null, { timeout: 5000 })
+    assert.match(await card.innerText(), /已校验 0 \/ 3 章/u)
+    assert.ok(!(await card.innerText()).includes('10%'))
+    return card
+}
+
 export const ARCH_SCENARIOS = {
+  'run-live-progress-cancel': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 3 }), run: async context => {
+    const { page, fake } = context
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const card = await startRelayOutline(context)
+    await card.getByRole('button', { name: '展开运行详情' }).click()
+    const console = page.getByRole('region', { name: '运行详情', exact: true })
+    await console.getByRole('tab', { name: '实时输出', exact: true }).click()
+    await console.locator('.run-console-preview').filter({ hasText: /第1章/u }).waitFor()
+    const separator = console.getByRole('separator', { name: '调整运行详情高度' })
+    const before = Number(await separator.getAttribute('aria-valuenow')), box = await separator.boundingBox()
+    await page.mouse.move(box.x + 100, box.y + 3); await page.mouse.down()
+    await page.mouse.move(box.x + 100, box.y - 60, { steps: 4 }); await page.mouse.up()
+    assert.ok(Number(await separator.getAttribute('aria-valuenow')) > before)
+    assert.equal(await console.evaluate(node => node.scrollWidth > node.clientWidth + 1), false, '窄窗口控制台没有横向溢出')
+    await context.shoot('run-live-progress-narrow')
+    const requests = fake.chats.length
+    await console.getByRole('button', { name: '中止并保留已有结果' }).click()
+    await page.locator('.run-card[data-state="failed"]').waitFor({ state: 'visible', timeout: 20_000 })
+    assert.match(await page.locator('.run-card-meta').innerText(), /已中止/u)
+    assert.doesNotMatch(await page.locator('.run-card .run-activity').innerText(), /正在生成/u)
+    assert.equal((await readCore(context)).synopsis, '', '中止没有把预览写入正式大纲')
+    assert.match(await console.locator('.run-console-preview').innerText(), /第1章/u)
+    fake.gate.release()
+    assert.equal(fake.chats.length, requests, '中止没有重复提交生成请求')
+    return { cancelled: true, candidatePreviewRetained: true, formalUnchanged: true, horizontalOverflow: false }
+  }, after: async ({ fake }) => { fake.gate.release() } },
+  'run-live-progress': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 3 }), run: async context => {
+    const { page, fake } = context
+    const card = await startRelayOutline(context)
+    await card.getByRole('button', { name: '展开运行详情' }).click()
+    const console = page.getByRole('region', { name: '运行详情', exact: true })
+    await console.waitFor()
+    await console.getByRole('tab', { name: '实时输出', exact: true }).click()
+    await console.locator('.run-console-preview').filter({ hasText: /第1章/u }).waitFor()
+    assert.match(await console.innerText(), /待完整校验与保存/u)
+    assert.equal((await readCore(context)).synopsis, '', '预览不写入正式大纲')
+    const separator = console.getByRole('separator', { name: '调整运行详情高度' })
+    const before = Number(await separator.getAttribute('aria-valuenow'))
+    await separator.focus(); await page.keyboard.press('ArrowUp')
+    assert.ok(Number(await separator.getAttribute('aria-valuenow')) > before)
+    await context.shoot('run-live-progress-preview')
+    await console.getByRole('tab', { name: '流程', exact: true }).click()
+    await context.shoot('run-live-progress-wait')
+    fake.gate.release(); await runSheet.waitForRunDone(page)
+    assert.match((await readCore(context)).synopsis, /## 第3章/u)
+    await console.getByRole('tab', { name: '日志', exact: true }).click()
+    await console.getByText('第 3 章已通过校验，检查点已保存。', { exact: true }).waitFor()
+    await context.shoot('run-live-progress-saved')
+    await context.restart()
+    const restarted = context.page
+    await stage.openFromLibrary(restarted, STAGE_SAMPLE.name)
+    await restarted.getByRole('button', { name: '运行详情', exact: true }).click()
+    const archive = restarted.getByRole('region', { name: '运行详情', exact: true })
+    await archive.getByText(/这是保存的运行快照/u).waitFor()
+    assert.equal(await archive.getByRole('button', { name: '中止并保留已有结果' }).count(), 0)
+    await archive.getByRole('tab', { name: '实时输出', exact: true }).click()
+    await archive.locator('.run-console-preview').filter({ hasText: /第3章/u }).waitFor()
+    return { chapterCount: 3, previewNotCommitted: true, quietWithLiveConnection: true, restartedHistory: true }
+  }, after: async ({ fake }) => { fake.gate.release() } },
+  /** 丢失一次角色刷新通知后，确认状态、名单摘要与档案页仍从最新结构化名单恢复。 */
+  'arch-generated-cast-refresh': { model: true, shell: 'stage', setup: async context => {
+    await seedArch({ clear: ['worldbuilding'], core: { premise: '林岚在浓雾笼罩的孤岛修复净水站。守塔人保管旧地图，港务官为船队索取地图。断水危机不断逼近，三人必须在潮汐转变之前决定合作还是争夺资源。' } })(context)
+    const session = await uiSession(context.app)
+    const before = await readRoster(context)
+    const cleared = await context.invoke(context.page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: before.revision, expectedIdentityRevision: before.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries: [] }, session.projectPath, session)
+    assert.equal(cleared.success, true)
+    await context.reload()
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+  }, run: async context => {
+    const { page, fake } = context
+    const slots = ['检修师', '守塔人', '港务官'].map((name, i) => ({ slotId: `slot-${i + 1}`, name, role: i === 0 ? 'protagonist' : 'supporting', narrativeDuty: '共同推动孤岛生存的主线', relations: [] }))
+    fake.replyReview(prompt => {
+      if (prompt.includes('【本批必须完整生成的 slotId】')) {
+        const ids = prompt.split('【本批必须完整生成的 slotId】')[1].split('【已验证详情前缀】')[0].trim().split(/[,、\s]+/u)
+        return JSON.stringify({ entries: slots.filter(slot => ids.includes(slot.slotId)).map(({ slotId, name, role }) => ({ slotId, name, role, gender: '未知', age: '30岁', appearance: '穿防水外套', personality: '谨慎', background: '孤岛居民', abilities: '维修', motivation: '守住故乡', arc: '从独行走向合作', notes: '生存主线', currentState: { location: '孤岛', powerLevel: '普通人', physicalState: '健康', mentalState: '冷静', keyItems: '地图', recentEvents: '遭遇雾灾', updatedAtChapter: 0 } })) })
+      }
+      if (prompt.includes('【身份清单合同】')) return JSON.stringify({ slots })
+      return null
+    })
+    await page.evaluate(() => {
+      const dispatch = EventTarget.prototype.dispatchEvent
+      EventTarget.prototype.dispatchEvent = function(event) {
+        if (event.type === 'REFRESH_RESOURCE' && event.detail?.resources?.includes('characterCards') && !globalThis.__driveMissedCastRefresh) {
+          globalThis.__driveMissedCastRefresh = true
+          return true
+        }
+        return dispatch.call(this, event)
+      }
+    })
+    await openArchitecture(page)
+    await arch.primary(page).click()
+    await arch.dialog(page).waitFor()
+    await arch.selectOnly(page, ['characters', 'worldbuilding'])
+    await arch.startGenerate(page)
+    await arch.openCast(page)
+    const waiting = runSheet.anyCard(page).filter({ hasText: '等你确认' })
+    await waiting.getByRole('button', { name: '按当前选择确认', disabled: false }).waitFor({ timeout: 60000 })
+    fake.gate.hold()
+    await waiting.getByRole('button', { name: '按当前选择确认' }).click()
+    await untilGateHolds(fake.gate)
+    await openArchitecture(page)
+    const stored = await readRoster(context)
+    const summary = await arch.summary(page, 'characters').innerText()
+    assert.equal(await page.evaluate(() => globalThis.__driveMissedCastRefresh), true, '模拟一次丢失的角色刷新通知')
+    assert.equal(stored.entries.length, 3)
+    if (!/3 位角色/u.test(summary)) fake.gate.release()
+    assert.match(summary, /3 位角色/)
+    await arch.openCast(page)
+    await arch.castRow(page, '检修师').waitFor({ timeout: 10000 })
+    return { summary, names: await arch.castRoster(page).locator('.cast-row-name').allInnerTexts(), workflowStillRunning: fake.gate.waiting > 0 }
+  }, after: async ({ page, fake }) => {
+    fake.gate.release()
+    await runSheet.waitForRunDone(page)
+  } },
+
+
   /** 短世界观显示内容、徽标为不完整；只有序章的大纲徽标为待生成，页头只数已确认的两节。 */
   'arch-short-sections': { model: false, shell: 'stage', setup: seedShortSections, run: async ({ page }) => {
     await openArchitecture(page)

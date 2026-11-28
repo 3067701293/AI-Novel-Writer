@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
 import { useLocaleStore } from '../../stores/locale-store'
 import { ipc } from '../../services/ipc-client'
-import { systemColorTheme, useAppearanceStore, type AppearanceBootstrapDependencies } from '../../stores/appearance-bootstrap'
+import { subscribeSystemColorTheme, systemColorTheme, useAppearanceStore, type AppearanceBootstrapDependencies } from '../../stores/appearance-bootstrap'
 import type { StartupMigrationNotice, StartupBlockedCode } from '../../shared/startup-contract'
 import { Button } from '../ui/Button'
 
@@ -47,7 +47,9 @@ export default function RendererStartup({
   const phase = useAppearanceStore(state => state.phase)
   const notice = useAppearanceStore(state => state.notice)
   // 这一层在外壳的纸墨作用域之外，自己挂 .paper-ink 才取得到令牌；外观偏好还没读出（或读坏了）时跟随系统深浅色。
-  const theme = useAppearanceStore(state => state.profile?.colorTheme) ?? (dependencies.systemTheme ?? systemColorTheme)()
+  const preference = useAppearanceStore(state => state.profile?.colorTheme)
+  const systemTheme = useSyncExternalStore(subscribeSystemColorTheme, dependencies.systemTheme ?? systemColorTheme)
+  const theme = !preference || preference === 'system' ? systemTheme : preference
   useEffect(() => {
     if (Workspace || !ipc.isElectron) return
     // No author editor exists before App mounts. After that App owns its dirty-work guard.

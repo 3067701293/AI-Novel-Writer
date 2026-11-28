@@ -13,7 +13,8 @@ import { GenerationRunRepository, textHash, type DurableGenerationRun } from '..
 import { ReviewRepository } from '../repositories/review-repository'
 import { RevisionRepository } from '../repositories/revision-repository'
 import { ReviewCycleRepository } from '../repositories/review-cycle-repository'
-import { captureReviewRevisionContext, reviewRevisionRequest, REVIEW_REVISION_OPERATIONS } from './review-revision-context'
+import { captureReviewRevisionContext, reviewRevisionRequest } from './review-revision-context'
+import { REVIEW_REVISION_OPERATIONS } from '../../src/shared/review-revision-generation'
 
 type ArtifactRef = ReviewGenerationCommitRequest['artifact']
 interface Effect {

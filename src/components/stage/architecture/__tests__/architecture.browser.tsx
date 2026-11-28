@@ -17,6 +17,8 @@ import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
 import StageArchitecture from '../StageArchitecture'
+import StageCharacters from '../../characters/StageCharacters'
+import { characterRosterEntryFromCard } from '../../../../services/character-roster-client'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -117,7 +119,8 @@ beforeEach(() => {
   useWorkflowStore.setState({ activeRuns: [], history: [], waitingRuns: {}, globalLogs: [], startWorkflow: started as never })
   useLocaleStore.setState({ locale: 'zh-CN' })
   useCharacterStore.setState({ characters: [{ ...EMPTY_CARD, characterId: 'c1', name: '林舟' }, { ...EMPTY_CARD, characterId: 'c2', name: '沈砚' }],
-    dataProjectKey: session.projectPath, loadingProjectKey: null, lastError: null })
+    dataProjectKey: session.projectPath, dataProjectSession: session, loaded: true, rosterRevision: 1, identityRevision: 1,
+    loadingProjectKey: null, lastError: null })
   host = document.createElement('div')
   host.className = 'paper-ink stage-shell'
   host.style.cssText = 'width: 1100px; height: 900px; display: flex'
@@ -135,6 +138,28 @@ afterEach(async () => {
 
 describe('架构阶段', () => {
   const LONG = '内容。'.repeat(30)
+  it('漏掉生成刷新后，从最新名单同步摘要、打开按钮与角色档案，不必手动刷新', async () => {
+    const names = ['林岚', '周叔', '父亲', '秦泊', '陈禾', '叶澄']
+    const entries = names.map((name, index) => characterRosterEntryFromCard({ ...EMPTY_CARD, characterId: `adopted-${index}`, name }))
+    const previous = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:character-roster-read') return { schemaVersion: 1, revision: 2, identityRevision: 2, status: 'ready', migrationState: 'ready', entries,
+        renderedMarkdown: names.join('、'), projectionHash: 'p2', factHash: 'f2', nameOnlyFactHash: 'n2' }
+      if (channel === 'character-proposal:list-pending-finalized' || channel === 'finalized-character:list-state-candidates') return []
+      if (channel === 'character-avatar:read-batch') return { success: true, avatars: [] }
+      return previous(channel, ...args)
+    })
+    useCharacterStore.setState({ characters: [], rosterRevision: 1, identityRevision: 1, selectedId: null })
+    await render()
+    expect(host!.querySelector('[data-section="characters"] .arch-badge')?.textContent).toBe('已确认')
+    expect(host!.querySelector('[data-section="characters"] .arch-section-summary')?.textContent).toContain('6 位角色：林岚、周叔')
+    await click('打开角色名单')
+    await act(async () => root!.render(<StageCharacters projectKey={session.projectPath} />))
+    await vi.waitFor(() => expect(host!.querySelectorAll('.cast-row-name')).toHaveLength(6))
+    expect([...host!.querySelectorAll('.cast-row-name')].map(row => row.textContent)).toEqual(names)
+    expect(host!.querySelector('.cast-profile-name')?.textContent).toBe('林岚')
+    expect(writes()).toEqual([])
+  })
   it.each([
     { state: '一节都没有', premise: '', cast: false, world: '', outline: 'none', count: 0, action: 'AI 生成架构' },
     { state: '前提与角色名单', premise: PREMISE, cast: true, world: '', outline: 'none', count: 2, action: '继续生成架构' },
